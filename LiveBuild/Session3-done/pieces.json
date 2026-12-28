@@ -1,0 +1,69 @@
+{
+  // THE GAME'S RECIPE. Change a number, save, then press "New game" in the browser.
+  //
+  // move:   squares per turn (up, down, left or right; corners cost two)
+  // style:  ground (blocked by pieces), fly or teleport (both pass over pieces)
+  // speed:  slow, medium, fast, veryfast
+  // copies: true = turns into whatever it is fighting
+  // attack kinds:
+  //   swing - hits everything in a slice in front   (range, arc in degrees)
+  //   shot  - fires something                       (range, speed, size; extras: bounces, slow, homing, drain)
+  //   dash  - the piece throws itself forward       (range, speed; jumps = leaps over rocks)
+  //   wave  - a ring that spreads out all round     (range, speed)
+  // shield: seconds the attacker stands still and can't be hurt while attacking
+  // cooldown: seconds before the piece can attack again
+  "title": "Clash Board",
+  "powerSquareBonus": 3,
+  // How much arena punishment one board health point is worth. Higher = longer fights.
+  "toughness": 3,
+
+  "sun": {
+    "name": "Sun Guard",
+    "color": "#f2a20d",
+    // One line per row of the board: back column first, then front column. "." is empty.
+    "layout": ["VA", "GK", "UK", "DK", "WK", "PK", "UK", "GK", "VA"],
+    "pieces": [
+      { "letter": "K", "name": "Knight", "move": 3, "style": "ground", "health": 5, "speed": "medium",
+        "attack": { "name": "Sword", "kind": "swing", "damage": 2, "cooldown": 0.6, "range": 62, "arc": 110 } },
+      { "letter": "A", "name": "Archer", "move": 3, "style": "ground", "health": 5, "speed": "medium",
+        "attack": { "name": "Arrows", "kind": "shot", "damage": 1, "cooldown": 0.55, "range": 560, "speed": 540, "size": 5 } },
+      { "letter": "G", "name": "Golem", "move": 3, "style": "ground", "health": 15, "speed": "slow",
+        "attack": { "name": "Boulder", "kind": "shot", "damage": 3, "cooldown": 1.6, "range": 600, "speed": 330, "size": 17 } },
+      { "letter": "U", "name": "Unicorn", "move": 4, "style": "ground", "health": 9, "speed": "fast",
+        "attack": { "name": "Horn bolts", "kind": "shot", "damage": 2, "cooldown": 0.9, "range": 520, "speed": 640, "size": 6 } },
+      { "letter": "V", "name": "Valkyrie", "move": 3, "style": "fly", "health": 8, "speed": "medium",
+        "attack": { "name": "Magic spear", "kind": "shot", "damage": 2, "cooldown": 0.95, "range": 480, "speed": 500, "size": 8 } },
+      { "letter": "D", "name": "Djinni", "move": 4, "style": "fly", "health": 15, "speed": "medium",
+        "attack": { "name": "Whirlwind", "kind": "shot", "damage": 2, "cooldown": 1.1, "range": 560, "speed": 380, "size": 15 } },
+      { "letter": "P", "name": "Phoenix", "move": 5, "style": "fly", "health": 12, "speed": "fast",
+        "attack": { "name": "Fiery explosion", "kind": "wave", "damage": 3, "cooldown": 1.9, "range": 160, "speed": 300, "shield": 0.7 } },
+      { "letter": "W", "name": "Wizard", "move": 3, "style": "teleport", "health": 10, "speed": "medium",
+        "attack": { "name": "Fireball", "kind": "shot", "damage": 3, "cooldown": 1.2, "range": 600, "speed": 460, "size": 11 } }
+    ]
+  },
+
+  "night": {
+    "name": "Night Legion",
+    "color": "#8d6bff",
+    "layout": ["NM", "TG", "BG", "SG", "CG", "DG", "BG", "TG", "NM"],
+    "pieces": [
+      { "letter": "G", "name": "Goblin", "move": 3, "style": "ground", "health": 5, "speed": "medium",
+        "attack": { "name": "Club", "kind": "swing", "damage": 2, "cooldown": 0.6, "range": 62, "arc": 110 } },
+      { "letter": "M", "name": "Manticore", "move": 3, "style": "ground", "health": 8, "speed": "medium",
+        "attack": { "name": "Tail spikes", "kind": "shot", "damage": 1, "cooldown": 0.45, "range": 520, "speed": 480, "size": 6 } },
+      { "letter": "T", "name": "Troll", "move": 3, "style": "ground", "health": 14, "speed": "slow",
+        "attack": { "name": "Boulder", "kind": "shot", "damage": 3, "cooldown": 1.6, "range": 600, "speed": 330, "size": 17 } },
+      { "letter": "B", "name": "Basilisk", "move": 3, "style": "ground", "health": 6, "speed": "fast",
+        "attack": { "name": "Deadly gaze", "kind": "shot", "damage": 3, "cooldown": 1.0, "range": 460, "speed": 800, "size": 5 } },
+      { "letter": "N", "name": "Banshee", "move": 3, "style": "fly", "health": 8, "speed": "fast",
+        "attack": { "name": "Scream", "kind": "wave", "damage": 2, "cooldown": 1.1, "range": 160, "speed": 480 } },
+      { "letter": "S", "name": "Shapeshifter", "move": 5, "style": "fly", "health": 10, "speed": "medium", "copies": true,
+        // Only used if it ever has to fight another shapeshifter.
+        "attack": { "name": "Claws", "kind": "swing", "damage": 2, "cooldown": 0.6, "range": 62, "arc": 110 } },
+      { "letter": "D", "name": "Dragon", "move": 4, "style": "fly", "health": 17, "speed": "medium",
+        "attack": { "name": "Fire breath", "kind": "shot", "damage": 3, "cooldown": 1.3, "range": 380, "speed": 420, "size": 15 } },
+      { "letter": "C", "name": "Sorceress", "move": 3, "style": "teleport", "health": 10, "speed": "medium",
+        "attack": { "name": "Lightning bolt", "kind": "shot", "damage": 2, "cooldown": 0.8, "range": 560, "speed": 680, "size": 7 } }
+    ]
+  }
+}

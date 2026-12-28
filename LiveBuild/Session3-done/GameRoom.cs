@@ -1,0 +1,275 @@
+using System.Diagnostics;
+using ClashBoard.Game;
+using Microsoft.AspNetCore.SignalR;
+
+namespace ClashBoard;
+
+/// <summary>
+/// The referee. Holds the one true copy of the game, runs arena fights in real time and tells every browser what to draw.
+/// Browsers only send requests, so nobody's screen can disagree and nobody can cheat.
+/// </summary>
+public sealed class GameRoom : BackgroundService
+{
+    sealed class Player { public required string Id; public string Name = "Player"; public long Queue; }
+    sealed class Connection { public required Player Player; public bool NeedsState = true; public Task Sending = Task.CompletedTask; }
+
+    const double ResultSeconds = 2.5;
+
+    readonly Lock gate = new();
+    readonly IHubContext<GameHub> hub;
+    readonly ILogger<GameRoom> log;
+    readonly string rosterPath;
+    readonly string[] lanUrls;
+    readonly Dictionary<string, Player> players = [];
+    readonly Dictionary<string, Connection> connections = [];
+    readonly Player?[] seats = new Player?[2];
+    Match match;
+    Arena? arena;
+    double resultLeft;
+    string? notice;
+    long queue;
+
+    public GameRoom(IHubContext<GameHub> hub, IWebHostEnvironment env, LanAddresses lan, ILogger<GameRoom> log)
+    {
+        this.hub = hub;
+        this.log = log;
+        lanUrls = lan.Urls;
+        rosterPath = Path.Combine(env.ContentRootPath, "pieces.json");
+        match = new Match(Roster.Load(rosterPath));
+    }
+
+    // ---- Requests from browsers ----
+
+    public void Join(string connectionId, string playerId, string name)
+    {
+        if (string.IsNullOrEmpty(playerId) || playerId.Length > 64) return;
+        lock (gate)
+        {
+            if (!players.TryGetValue(playerId, out var player))
+                players[playerId] = player = new() { Id = playerId, Queue = ++queue };
+            Rename(player, name);
+            connections[connectionId] = new() { Player = player };
+            Changed();
+        }
+    }
+
+    public void Leave(string connectionId)
+    {
+        lock (gate)
+        {
+            if (!connections.Remove(connectionId, out var gone)) return;
+            // A seated player keeps the seat, so refreshing the page doesn't lose it.
+            if (!IsOnline(gone.Player) && !seats.Contains(gone.Player)) players.Remove(gone.Player.Id);
+            else if (!IsOnline(gone.Player)) LetGo(gone.Player);
+            Changed();
+        }
+    }
+
+    /// <summary>choice is "sun", "night", "both" or "watch".</summary>
+    public void Sit(string connectionId, string choice, string name)
+    {
+        lock (gate)
+        {
+            if (PlayerOf(connectionId) is not { } player) return;
+            int[] wanted = choice switch { "sun" => [0], "night" => [1], "both" => [0, 1], "watch" => [], _ => [-1] };
+            if (wanted.Contains(-1)) return;
+            Rename(player, name);
+            if (wanted.All(s => seats[s] is null || seats[s] == player || !IsOnline(seats[s]!)))
+            {
+                LetGo(player);
+                for (int s = 0; s < 2; s++)
+                    if (wanted.Contains(s)) seats[s] = player;
+                    else if (seats[s] == player) seats[s] = null;
+                if (wanted.Length == 0) player.Queue = ++queue;
+            }
+            Changed();
+        }
+    }
+
+    public void Move(string connectionId, int pieceId, int x, int y)
+    {
+        lock (gate)
+        {
+            if (PlayerOf(connectionId) is not { } player || seats[(int)match.Turn] != player || !BothReady) return;
+            if (!match.TryMove(match.Turn, pieceId, x, y)) return;
+            notice = null;
+            if (match.Fight is { } fight)
+            {
+                bool sunAttacks = fight.Attacker.Side == Side.Sun;
+                var (sun, night) = sunAttacks ? (fight.Attacker, fight.Defender) : (fight.Defender, fight.Attacker);
+                int t = match.Roster.Toughness;
+                arena = new Arena(match.FightType(sun), match.FightHealth(sun) * t, match.FightType(night), match.FightHealth(night) * t, Random.Shared.NextDouble() * Math.Tau);
+                resultLeft = ResultSeconds;
+            }
+            Changed();
+        }
+    }
+
+    public void Steer(string connectionId, int side, int dx, int dy, bool fire)
+    {
+        lock (gate)
+            if (side is 0 or 1 && arena is not null && PlayerOf(connectionId) is { } player && seats[side] == player)
+                arena.Fighters[side].SetInput(dx, dy, fire);
+    }
+
+    public void NewGame(string connectionId)
+    {
+        lock (gate)
+        {
+            if (PlayerOf(connectionId) is not { } player || !seats.Contains(player)) return;
+            notice = null;
+            var roster = match.Roster;
+            try { roster = Roster.Load(rosterPath); }
+            catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException)
+            {
+                log.LogWarning("pieces.json was not loaded: {Problem}", e.Message);
+                var line = (e as System.Text.Json.JsonException)?.LineNumber is { } n ? $" near line {n + 1}" : "";
+                notice = $"Still using the old pieces: there is a mistake in pieces.json{line}. {e.Message.Split(" could not be mapped")[0]}";
+            }
+            if (match.Over) WinnerStaysOn();
+            match = new Match(roster);
+            arena = null;
+            Changed();
+        }
+    }
+
+    // ---- Helpers (always called while holding the lock) ----
+
+    Player? PlayerOf(string connectionId) => connections.GetValueOrDefault(connectionId)?.Player;
+    bool IsOnline(Player p) => connections.Values.Any(c => c.Player == p);
+    bool BothReady => seats.All(p => p is not null && IsOnline(p));
+    IEnumerable<Player> Watchers => players.Values.Where(p => !seats.Contains(p) && IsOnline(p)).OrderBy(p => p.Queue);
+    void Changed() { foreach (var c in connections.Values) c.NeedsState = true; }
+
+    static void Rename(Player player, string? name)
+    {
+        name = name?.Trim() ?? "";
+        if (name.Length > 0) player.Name = name[..Math.Min(16, name.Length)];
+    }
+
+    /// <summary>Release the controls of anyone who has gone, so their fighter doesn't keep running.</summary>
+    void LetGo(Player player)
+    {
+        for (int s = 0; s < 2; s++)
+            if (seats[s] == player) arena?.Fighters[s].SetInput(0, 0, false);
+    }
+
+    /// <summary>After a finished game the loser swaps with whoever has been watching longest.</summary>
+    void WinnerStaysOn()
+    {
+        if (match.Winner is not { } winner || seats[0] == seats[1] || Watchers.FirstOrDefault() is not { } next) return;
+        int loserSeat = 1 - (int)winner;
+        if (seats[loserSeat] is { } loser) loser.Queue = ++queue;
+        seats[loserSeat] = next;
+    }
+
+    // ---- The clock ----
+
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10));
+        var clock = Stopwatch.StartNew();
+        double last = 0, owed = 0;
+        while (await timer.WaitForNextTickAsync(stop))
+        {
+            double now = clock.Elapsed.TotalSeconds;
+            owed = Math.Min(owed + now - last, 0.25);
+            last = now;
+            try
+            {
+                lock (gate)
+                {
+                    bool stepped = false;
+                    for (; owed >= Arena.Dt; owed -= Arena.Dt)
+                        if (arena is not null && BothReady) { StepFight(); stepped = true; }
+                    Send(stepped);
+                    arena?.Events.Clear(); // each sound and flash is sent once
+                }
+            }
+            catch (Exception e) { log.LogError(e, "Something went wrong in the game clock."); }
+        }
+    }
+
+    void StepFight()
+    {
+        if (!arena!.Over) { arena.Step(); return; }
+        if ((resultLeft -= Arena.Dt) > 0) return;
+
+        // Round up: a survivor with any strength left always has at least 1 health on the board.
+        int Left(Side s) => (int)Math.Ceiling(arena.Fighters[(int)s].Health / (double)match.Roster.Toughness);
+        match.FinishFight(Left(match.Fight!.Attacker.Side), Left(match.Fight.Defender.Side));
+        arena = null;
+        Changed();
+    }
+
+    /// <summary>A browser that can't keep up just misses a frame; it never holds up the others.</summary>
+    void Send(bool frame)
+    {
+        object? state = null, fight = null;
+        foreach (var (id, c) in connections)
+        {
+            if (!c.Sending.IsCompleted) continue;
+            if (c.NeedsState)
+            {
+                c.NeedsState = false;
+                c.Sending = hub.Clients.Client(id).SendAsync("state", state ??= DescribeState(), DescribeYou(c.Player));
+            }
+            else if (frame && arena is not null)
+                c.Sending = hub.Clients.Client(id).SendAsync("fight", fight ??= DescribeFight(arena));
+        }
+    }
+
+    object DescribeYou(Player p) => new
+    {
+        seats = Enumerable.Range(0, 2).Where(s => seats[s] == p).ToArray(),
+        place = Watchers.ToList().IndexOf(p) + 1,
+    };
+
+    object DescribeState()
+    {
+        var r = match.Roster;
+        object Army(Army a) => new { a.Name, a.Color, a.Pieces };
+        return new
+        {
+            r.Title,
+            armies = new[] { Army(r.Sun), Army(r.Night) },
+            lanUrls,
+            seats = seats.Select(p => p is null ? null : new { p.Name, online = IsOnline(p) }).ToArray(),
+            watchers = Watchers.Select(p => p.Name).ToArray(),
+            ready = BothReady,
+            turn = (int)match.Turn,
+            match.Over,
+            winner = (int?)match.Winner,
+            message = notice ?? match.Message,
+            match.LastMove,
+            power = Match.PowerSquares.Select(p => new[] { p.X, p.Y }).ToArray(),
+            pieces = match.Pieces.Select(p => new
+            {
+                p.Id, side = (int)p.Side, letter = p.Type.Letter, p.X, p.Y, p.Health,
+                moves = p.Side == match.Turn && !match.Over && match.Fight is null
+                    ? match.LegalMoves(p).Select(m => new[] { m.X, m.Y }).ToArray() : [],
+            }).ToArray(),
+            fallen = match.Fallen.Select(p => new { side = (int)p.Side, letter = p.Type.Letter }).ToArray(),
+            fight = arena is null ? null : DescribeFight(arena),
+        };
+    }
+
+    static object DescribeFight(Arena a)
+    {
+        static double R(double v) => Math.Round(v, 1);
+        return new
+        {
+            a.Countdown, time = R(a.Time), a.Over,
+            suddenDeath = a.Time >= Arena.SuddenDeathAt,
+            fighters = a.Fighters.Select(f => new
+            {
+                letter = f.Type.Letter, f.Type.Name, attack = f.Type.Attack.Name, f.Health, f.MaxHealth, x = R(f.X), y = R(f.Y), angle = Math.Round(f.Angle, 3),
+                ready = Math.Round(1 - f.Cooldown / f.Type.Attack.Cooldown, 2), slowed = f.SlowLeft > 0, dashing = f.DashLeft > 0, shielded = f.ShieldLeft > 0,
+            }).ToArray(),
+            rocks = a.Rocks.Select(r => new[] { R(r.X), R(r.Y), r.R }).ToArray(),
+            shots = a.Shots.Select(s => new { s.Id, s.Owner, x = R(s.X), y = R(s.Y), angle = Math.Round(Math.Atan2(s.Vy, s.Vx), 3), s.Attack.Size, homing = s.Attack.Homing > 0 }).ToArray(),
+            waves = a.Waves.Select(w => new { w.Owner, x = R(w.X), y = R(w.Y), r = R(w.R), max = w.Attack.Range }).ToArray(),
+            events = a.Events.ToArray(),
+        };
+    }
+}

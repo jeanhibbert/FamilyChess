@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clash Board</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="day">
+<header>
+  <section class="army sun" id="army0"><h2></h2><p class="who"></p><p class="count"></p></section>
+  <section class="sky">
+    <h1 id="title">Clash Board</h1>
+    <div id="pips" aria-hidden="true"></div>
+    <p id="phase"></p>
+  </section>
+  <section class="army night" id="army1"><h2></h2><p class="who"></p><p class="count"></p></section>
+</header>
+
+<p id="status" role="status"></p>
+
+<div id="spells" aria-label="Spells"></div>
+
+<main>
+  <canvas id="stage" width="900" height="620" aria-label="Game board"></canvas>
+  <form id="join" hidden>
+    <h2>Who's playing?</h2>
+    <label>Your name <input id="name" maxlength="16" autocomplete="off"></label>
+    <div class="choices">
+      <button type="button" data-choice="sun"></button>
+      <button type="button" data-choice="night"></button>
+      <button type="button" data-choice="both">Both sides, sharing this keyboard</button>
+      <button type="button" data-choice="watch">Just watch</button>
+    </div>
+    <p id="lan"></p>
+  </form>
+</main>
+
+<footer>
+  <p id="watchers"></p>
+  <button id="sound" type="button">Sound: on</button>
+  <button id="seat" type="button">Change seat</button>
+  <button id="new" type="button">New game</button>
+</footer>
+
+<script type="module" src="game.js"></script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+{
+  // Change a number, save, then press "New game" in the browser.
+  "title": "Clash Board",
+
+  "sun": {
+    "name": "Sun Guard",
+    "color": "#f2a20d",
+    // One line per row of the board: back column first, then front column. "." is empty.
+    "layout": ["G.", "AK", ".K", ".K", ".K", ".K", ".K", "AK", "G."],
+    "pieces": [
+      { "letter": "K", "name": "Knight", "move": 3, "health": 5 },
+      { "letter": "A", "name": "Archer", "move": 3, "health": 5 },
+      { "letter": "G", "name": "Golem", "move": 3, "health": 15 }
+    ]
+  },
+
+  "night": {
+    "name": "Night Legion",
+    "color": "#8d6bff",
+    "layout": ["T.", "MG", ".G", ".G", ".G", ".G", ".G", "MG", "T."],
+    "pieces": [
+      { "letter": "G", "name": "Goblin", "move": 3, "health": 5 },
+      { "letter": "M", "name": "Manticore", "move": 3, "health": 8 },
+      { "letter": "T", "name": "Troll", "move": 3, "health": 14 }
+    ]
+  }
+}

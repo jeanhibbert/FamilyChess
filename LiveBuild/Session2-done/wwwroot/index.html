@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clash Board</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <section class="army sun" id="army0"><h2></h2><p class="count"></p></section>
+  <section class="sky">
+    <h1 id="title">Clash Board</h1>
+  </section>
+  <section class="army night" id="army1"><h2></h2><p class="count"></p></section>
+</header>
+
+<p id="status" role="status"></p>
+
+<main>
+  <canvas id="stage" width="900" height="620" aria-label="Game board"></canvas>
+</main>
+
+<footer>
+  <button id="new" type="button">New game</button>
+</footer>
+
+<script type="module" src="game.js"></script>
+</body>
+</html>

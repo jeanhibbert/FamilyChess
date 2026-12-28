@@ -1,0 +1,10 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "starter", "runtimeExecutable": "dotnet", "runtimeArgs": ["run", "--project", "LiveBuild/MyGame"], "port": 5000 },
+    { "name": "session1", "runtimeExecutable": "dotnet", "runtimeArgs": ["run", "--project", "LiveBuild/Session1-done"], "port": 5000 },
+    { "name": "session2", "runtimeExecutable": "dotnet", "runtimeArgs": ["run", "--project", "LiveBuild/Session2-done"], "port": 5000 },
+    { "name": "session3", "runtimeExecutable": "dotnet", "runtimeArgs": ["run", "--project", "LiveBuild/Session3-done", "--", "--local"], "port": 5000 },
+    { "name": "finished", "runtimeExecutable": "dotnet", "runtimeArgs": ["run", "--project", "ClashBoard", "--", "--local"], "port": 5000 }
+  ]
+}
