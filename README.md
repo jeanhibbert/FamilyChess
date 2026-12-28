@@ -31,12 +31,12 @@ Attacks go the way you are facing (the little arrow). One press is one attack. T
 
 **Chaos battles.** Every battle gets a random twist:
 
-- **Turbo:** everything is faster.
-- **Meteor shower:** get out of the red circles.
-- **Icy floor:** you slide.
+- **Overdrive:** everything is faster.
+- **Orbital strike:** beams fire down from the sky. Get out of the red circles.
+- **Zero grip:** you slide.
 - **Triple shot:** three shots for the price of one.
-- **Bouncy shots:** they bounce off walls and rocks.
-- **Runaway rocks:** the rocks charge about.
+- **Ricochet:** shots bounce off walls and blocks.
+- **Runaway blocks:** the obstacles charge about.
 
 To turn twists off, change `"chaos"` to `false` in `pieces.json`.
 
@@ -46,14 +46,14 @@ Each side has 18 pieces, with strengths and powers inspired by the 1983 classic 
 
 | Sun Guard | Power | Night Legion | Power |
 |---|---|---|---|
-| 7 Knights | Sword | 7 Goblins | Club |
-| 2 Archers | Arrows | 2 Manticores | Tail spikes |
-| 2 Golems | Slow, heavy boulders | 2 Trolls | Slow, heavy boulders |
-| 2 Unicorns | Fast bolts from the horn | 2 Basilisks | Deadly gaze: fast and strong, but easily hurt |
-| 2 Valkyries | Fly, magic spear | 2 Banshees | Fly, a scream all around them |
-| 1 Djinni | Flies, whirlwind | 1 Shapeshifter | Flies, copies whoever it fights and is never left wounded |
-| 1 Phoenix | Flies, explodes and can't be hurt while it does | 1 Dragon | Flies, fire breath, the strongest of all |
-| 1 Wizard | Teleports, fireballs, spells | 1 Sorceress | Teleports, lightning, spells |
+| 7 Knights | Light sword | 7 Goblins | Double light sword |
+| 2 Archers | Laser bow | 2 Manticores | Tail blaster: small, quick shots |
+| 2 Golems | Slow, heavy photon torpedoes | 2 Trolls | Slow, heavy photon torpedoes |
+| 2 Unicorns | Prism laser from the horn | 2 Basilisks | Laser eyes: fast and strong, but easily hurt |
+| 2 Valkyries | Fly, laser lance | 2 Banshees | Fly, a sonic boom all around them |
+| 1 Djinni | Flies, data vortex | 1 Shapeshifter | Flies, copies whoever it fights and is never left wounded |
+| 1 Phoenix | Flies, nova blast, and can't be hurt while it goes off | 1 Dragon | Flies, plasma breath, the strongest of all |
+| 1 Wizard | Teleports, plasma balls, spells | 1 Sorceress | Teleports, lightning, spells |
 
 ### Spells
 
@@ -80,8 +80,9 @@ Magic can't touch a power square.
 | `GameHub.cs` | Network | The letterbox where the browsers post their requests. |
 | `wwwroot/game.js` | Browser | Listens to your mouse and keys, and asks the referee. |
 | `wwwroot/draw.js` | Browser | The artist. It draws the board the way the referee describes it. |
-| `wwwroot/fight.js` | Browser | The special effects team: battles, sparks, shaking and glowing. |
-| `wwwroot/sprites.js` | Pictures | The sketchbook. Every creature is a grid of letters, one per pixel. |
+| `wwwroot/fight.js` | Browser | The special effects team: the arena, lasers, light swords, sparks and shaking. |
+| `wwwroot/neon.js` | Browser | The light workshop. Everything that glows is made here. |
+| `wwwroot/sprites.js` | Pictures | The sketchbook. Every creature is a list of glowing shapes. |
 | `wwwroot/net.js`, `sound.js` | Browser | The telephone line and the sound effects. |
 | `Tests/` | Checks | A robot that checks the rules and plays practice fights. |
 
@@ -94,7 +95,8 @@ then tells *every* screen what happened. That's why the screens always match and
 2. **Rename the game.** It's `"title"` in `pieces.json`.
 3. **Add your secret piece.** Copy a piece's two lines in `pieces.json`, give it a new letter and name, and change its attack.
    Then swap its letter into the `layout` in place of another piece. It shows its letter until you draw it.
-4. **Draw your pieces.** Change the letters in `wwwroot/sprites.js` to change the pixels. Or save a picture as, say, `knight.png` in `ClashBoard/wwwroot/art`.
+4. **Draw your pieces.** The easy way is squares: add rows of letters to `BLOCKS` in `wwwroot/sprites.js` and they become glowing blocks. Or change the shapes in `CREATURES`, or save a picture as, say, `knight.png` in `ClashBoard/wwwroot/art`.
+   To change a whole army, change its `"color"` in `pieces.json`. To change a weapon, change its `"look"`.
 5. **Change the battle music.** The tunes are rows of numbers at the bottom of `wwwroot/sound.js`.
 6. **Ask Claude for something new**, such as "let the Dragon leave fire on the floor".
 

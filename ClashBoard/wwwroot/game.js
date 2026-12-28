@@ -2,7 +2,7 @@
 import { connect } from './net.js';
 import { drawBoard, squareAt, fallenAt } from './draw.js';
 import { drawFight, fightEvents, resetFight, TWISTS } from './fight.js';
-import { play, toggle, music } from './sound.js';
+import { play, playEvent, toggle, music } from './sound.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('stage'), g = canvas.getContext('2d');
@@ -54,9 +54,9 @@ function newFrame(frame) {
   if (!before.over && frame.over) play('knockout');
   fight = frame;
   fightAt = now;
-  for (const e of frame.events) play(e.kind);
+  for (const e of frame.events) playEvent(e, frame.fighters[e.who]?.look);
   if (frame.over) music(null);
-  fightEvents(frame, before);
+  fightEvents(frame, before, state);
 }
 
 // ---- Words around the board ----
@@ -164,7 +164,7 @@ $('sound').addEventListener('click', e => { e.target.textContent = `Sound: ${tog
 function canMove(p) { return state.ready && you.seats.includes(p.side) && p.side === state.turn && p.moves.length > 0; }
 function point(e) {
   const r = canvas.getBoundingClientRect();
-  return [(e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height];
+  return [(e.clientX - r.left) * 900 / r.width, (e.clientY - r.top) * 620 / r.height];
 }
 const pointed = e => squareAt(...point(e));
 canvas.addEventListener('pointermove', e => {
@@ -218,7 +218,21 @@ const hints = () => you.seats.length === 2 ? 'Left: W A S D and Space.  Right: a
 
 // ---- Draw, about 60 times a second ----
 
+// Everything is drawn on a 900 x 620 sheet. On a big or sharp screen the sheet gets more dots, so lines stay crisp.
+// If the computer can't keep up, it goes back to fewer dots.
+let detail = 1, most = 2, slow = 0, last = 0;
+function sharpen(now) {
+  const gap = now - last;
+  last = now;
+  if (gap < 200) slow = Math.max(0, slow + (gap > 26 ? 1 : -0.5)); // a long gap only means the page was hidden
+  if (slow > 90 && most > 1) { most = Math.max(1, most - 0.5); slow = 0; }
+  const want = Math.max(1, Math.min(most, Math.round((canvas.clientWidth || 900) / 900 * devicePixelRatio * 4) / 4));
+  if (want !== detail) { detail = want; canvas.width = 900 * detail; canvas.height = 620 * detail; }
+  g.setTransform(detail, 0, 0, detail, 0, 0);
+}
+
 function paint(now) {
+  sharpen(now);
   if (state) {
     // Frames arrive 30 times a second; sliding between the last two makes movement smooth.
     if (fight) drawFight(g, state, fight, before, Math.max(0, Math.min(1, (now - fightAt) / 33)), now, hints());
