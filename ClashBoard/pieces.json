@@ -13,7 +13,8 @@
   //   wave  - a ring that spreads out all round     (range, speed)
   // shield: seconds the attacker stands still and can't be hurt while attacking
   // look:   how the weapon is drawn. swing: saber or twinsaber. wave: nova, sonic or ice
-  //         shot: laser, prism, lance, pulse, eyebeam, torpedo, plasma, flame, lightning, ice or vortex
+  //         shot: laser, prism, lance, pulse, eyebeam, torpedo, plasma, flame, lightning, ice, vortex or disc
+  // A swing also knocks enemy shots back, so light swords can beat blasters with good timing.
   // cooldown: seconds before the piece can attack again
   "title": "Clash Board",
   "turnsPerPhase": 6,
@@ -23,6 +24,9 @@
   "toughness": 3,
   // true = every battle gets a random twist, such as orbital strikes or zero grip
   "chaos": true,
+  // "vote" = before each battle both players choose: first person or from above. First person needs both to say yes.
+  // "always" or "never" skips the question.
+  "firstPerson": "vote",
 
   "sun": {
     "name": "Sun Guard",
@@ -39,7 +43,7 @@
       { "letter": "U", "name": "Unicorn", "move": 4, "style": "ground", "health": 9, "speed": "fast",
         "attack": { "name": "Prism laser", "kind": "shot", "look": "prism", "damage": 2, "cooldown": 0.9, "range": 520, "speed": 640, "size": 6 } },
       { "letter": "V", "name": "Valkyrie", "move": 3, "style": "fly", "health": 8, "speed": "medium",
-        "attack": { "name": "Laser lance", "kind": "shot", "look": "lance", "damage": 2, "cooldown": 0.95, "range": 480, "speed": 500, "size": 8 } },
+        "attack": { "name": "Light disc", "kind": "shot", "look": "disc", "damage": 2, "cooldown": 0.95, "range": 620, "speed": 500, "size": 9, "bounces": 2 } },
       { "letter": "D", "name": "Djinni", "move": 4, "style": "fly", "health": 15, "speed": "medium",
         "attack": { "name": "Data vortex", "kind": "shot", "look": "vortex", "damage": 2, "cooldown": 1.1, "range": 560, "speed": 380, "size": 15 } },
       { "letter": "P", "name": "Phoenix", "move": 5, "style": "fly", "health": 12, "speed": "fast",

@@ -15,6 +15,8 @@ public sealed record Roster
     public int Toughness { get; init; } = 3;
     /// <summary>Gives every battle a random twist.</summary>
     public bool Chaos { get; init; } = true;
+    /// <summary>"vote" asks both players before each battle, "always" and "never" skip the question.</summary>
+    public string FirstPerson { get; init; } = "vote";
     public required Army Sun { get; init; }
     public required Army Night { get; init; }
     public PieceType[] Elementals { get; init; } = [];
@@ -35,6 +37,7 @@ public sealed record Roster
         Check(roster.TurnsPerPhase > 0, "turnsPerPhase must be at least 1.");
         Check(roster.Toughness > 0, "toughness must be at least 1.");
         Check(roster.DayNightBonus >= 0 && roster.PowerSquareBonus >= 0, "bonuses can't be negative.");
+        Check(roster.FirstPerson is "vote" or "always" or "never", "firstPerson must be \"vote\", \"always\" or \"never\".");
         roster.Sun.Validate();
         roster.Night.Validate();
         (roster.Sun with { Name = "Elementals", Pieces = roster.Elementals }).ValidatePieces();

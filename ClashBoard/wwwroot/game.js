@@ -1,7 +1,8 @@
 // The browser's job: draw what the server says is happening, and send the player's clicks and key presses.
 import { connect } from './net.js';
 import { drawBoard, squareAt, fallenAt } from './draw.js';
-import { drawFight, fightEvents, resetFight, TWISTS } from './fight.js';
+import { drawFight, fightEvents, resetFight, toArena, TWISTS } from './fight.js';
+import { drawFirst, firstEvents, resetFirst } from './first.js';
 import { play, playEvent, toggle, music } from './sound.js';
 
 const $ = id => document.getElementById(id);
@@ -10,7 +11,10 @@ const ui = { selected: null, hover: null, slide: null, aim: null };
 const held = new Set(), sent = new Map(); // keys being pressed, and what we last told the server about them
 let state = null, you = { seats: [], place: 0 }, online = false, choosing = true;
 let casting = null; // the spell being aimed: { spell, first }
-let fight = null, before = null, fightAt = 0;
+// A battle arrives as a stream of pictures. "fight" is the newest; "frames" keeps the last few so we can slide between them.
+let fight = null, frames = [], lead = -Infinity;
+const look = [0, Math.PI]; // first person: where each of our fighters is looking. Kept here so turning feels instant.
+let mouseAim = false, mouse = [450, 310], voteUntil = 0, lastPaint = 0;
 
 // A private ticket for this tab, so refreshing the page gets the same seat back.
 const ticket = sessionStorage.ticket ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
@@ -29,9 +33,16 @@ function newState(next, me) {
   if (!old && you.seats.length) choosing = false;
   if (old && next.lastMove && String(Object.values(next.lastMove)) !== String(Object.values(old.lastMove ?? {}))) startSlide(old, next);
   if (next.fight) {
-    if (!old?.fight) { play('battle'); fight = before = null; resetFight(); music('battle'); }
+    if (!old?.fight) startFight(next.fight);
     newFrame(next.fight);
-  } else { music(null); fight = before = null; held.clear(); sent.clear(); }
+  } else {
+    music(null); fight = null; frames = []; held.clear(); sent.clear();
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  }
+  if (next.vote) {
+    voteUntil = performance.now() + next.vote.left * 1000;
+    if (!old?.vote) play('vote');
+  }
   if (old && !next.lastMove && !next.fight && next.message !== old.message) play('spell');
   casting = null;
   if (next.over && old && !old.over) play('win');
@@ -48,15 +59,37 @@ function startSlide(old, next) {
   if (was && was.x === fromX && was.y === fromY) ui.slide = { id: piece.id, x: fromX, y: fromY, start: performance.now() };
 }
 
+function startFight(frame) {
+  play('battle'); music('battle');
+  fight = null; frames = []; lead = -Infinity;
+  resetFight(); resetFirst();
+  frame.fighters.forEach((f, side) => { look[side] = f.angle; });
+  // Looking around with the mouse needs the browser's permission. If it says no, a click on the arena asks again.
+  if (frame.firstPerson && you.seats.length === 1) grabMouse();
+}
+
 function newFrame(frame) {
-  const now = performance.now();
-  before = fight ?? frame;
+  const now = performance.now(), before = fight ?? frame;
   if (!before.over && frame.over) play('knockout');
   fight = frame;
-  fightAt = now;
+  // The server numbers its pictures. From the number we know exactly when each one belongs, even if it arrives a little late.
+  const at = frame.frame * frame.step * 1000;
+  lead = at - now > lead || lead - (at - now) > 250 ? at - now : lead - 0.02;
+  if (frames.at(-1)?.at === at) frames.pop();
+  frames.push({ at, frame });
+  if (frames.length > 8) frames.shift();
   for (const e of frame.events) playEvent(e, frame.fighters[e.who]?.look);
   if (frame.over) music(null);
-  fightEvents(frame, before, state);
+  (frame.firstPerson ? firstEvents : fightEvents)(frame, before, state);
+}
+
+/** Picks the two pictures either side of "now" and says how far between them we are. Showing things a moment late is what makes them smooth. */
+function between(now) {
+  const want = now + lead - 2.2 * fight.step * 1000;
+  let n = frames.findIndex(f => f.at >= want);
+  if (n < 0) n = frames.length - 1; // the next picture is late: carry on a little past the last one
+  const b = frames[n], a = frames[n - 1] ?? b;
+  return [b.frame, a.frame, a === b ? 1 : Math.max(0, Math.min(1.6, (want - a.at) / (b.at - a.at)))];
 }
 
 // ---- Words around the board ----
@@ -85,12 +118,14 @@ function showWords() {
 
   const whose = you.seats.length === 1 && you.seats[0] === state.turn ? 'Your turn.' : `${state.armies[state.turn].name}'s turn.`;
   $('status').textContent = !online ? 'Lost the connection. Trying again...'
+    : state.vote ? `${state.message} How shall they fight?`
     : state.fight?.twist in TWISTS ? `${state.message} ${TWISTS[state.fight.twist]}.`
     : state.over || state.fight ? state.message
     : !state.ready ? 'Waiting for both sides to have a player.'
     : casting ? `${casting.first ? casting.spell.hint2 : casting.spell.hint} (Esc to cancel)`
     : `${state.message} ${whose}`;
   showSpells();
+  showVote();
 
   $('watchers').textContent = state.watchers.length ? `Watching: ${state.watchers.join(', ')}.` + (you.place ? ` You're number ${you.place} in line to play the winner.` : '') : '';
   $('new').disabled = !you.seats.length;
@@ -104,6 +139,41 @@ function showWords() {
   document.querySelector('[data-choice=both]').disabled = taken[0] || taken[1];
   $('lan').textContent = state.lanUrls.length ? `To join from another PC in the house, open ${state.lanUrls.join(' or ')}` : '';
 }
+
+// ---- The vote before a battle ----
+
+function showVote() {
+  const vote = state.vote, playing = you.seats.length > 0;
+  $('vote').hidden = !vote || choosing;
+  if (!vote) return;
+  $('matchup').textContent = state.message;
+  const mine = playing ? vote.firstPerson[you.seats[0]] : null;
+  for (const button of document.querySelectorAll('[data-vote]')) {
+    button.disabled = !playing;
+    button.setAttribute('aria-pressed', mine === (button.dataset.vote === 'first'));
+  }
+  $('votes').replaceChildren(...[0, 1].map(side => {
+    const line = document.createElement('span'), choice = vote.firstPerson[side];
+    line.className = side ? 'night' : 'sun';
+    line.textContent = `${state.seats[side]?.name ?? state.armies[side].name}: ${choice === null ? 'choosing...' : choice ? 'first person' : 'from above'}`;
+    return line;
+  }));
+  $('voterule').textContent = !playing ? 'The players are choosing.' : you.seats.length === 2 ? 'Agree between you, then pick one.' : 'First person only happens if you both pick it.';
+}
+function castVote(firstPerson) {
+  if (!state?.vote || choosing || !you.seats.length) return;
+  play('pick');
+  send('Vote', you.seats[0], firstPerson);
+}
+$('vote').addEventListener('click', e => {
+  const choice = e.target.closest('[data-vote]')?.dataset.vote;
+  if (choice) castVote(choice === 'first');
+});
+addEventListener('keydown', e => {
+  if (!state?.vote || e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === 'INPUT') return;
+  if (e.code === 'KeyF' || e.code === 'Digit1') castVote(true);
+  if (e.code === 'KeyT' || e.code === 'Digit2') castVote(false);
+});
 
 // ---- Spells ----
 
@@ -168,6 +238,7 @@ function point(e) {
 }
 const pointed = e => squareAt(...point(e));
 canvas.addEventListener('pointermove', e => {
+  mouse = point(e);
   ui.hover = pointed(e);
   const p = state && !fight && ui.hover && state.pieces.find(p => p.x === ui.hover.x && p.y === ui.hover.y);
   canvas.style.cursor = p && canMove(p) ? 'pointer' : '';
@@ -190,31 +261,80 @@ canvas.addEventListener('click', e => {
 
 // ---- Arena keys ----
 
-const LEFT_KEYS = { KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right', Space: 'fire' };
-const RIGHT_KEYS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'fire', NumpadEnter: 'fire' };
+// From above. Sharing a keyboard, each side has its own keys; on your own PC either set works, and so does the mouse.
+const LEFT_KEYS = { KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right', Space: 'fire', ShiftLeft: 'boost' };
+const RIGHT_KEYS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'fire', NumpadEnter: 'fire', ShiftRight: 'boost' };
+// First person. "up" is forwards. Sharing a keyboard, you turn with the keys; on your own PC the mouse does the looking.
+const LEFT_FIRST = { KeyW: 'up', KeyS: 'down', KeyA: 'turnLeft', KeyD: 'turnRight', KeyQ: 'left', KeyE: 'right', Space: 'fire', ShiftLeft: 'boost' };
+const RIGHT_FIRST = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'turnLeft', ArrowRight: 'turnRight', Comma: 'left', Period: 'right', Enter: 'fire', NumpadEnter: 'fire', ShiftRight: 'boost' };
+const OWN_FIRST = { KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'turnLeft', ArrowRight: 'turnRight', KeyQ: 'turnLeft', KeyE: 'turnRight',
+  Space: 'fire', Enter: 'fire', NumpadEnter: 'fire', ShiftLeft: 'boost', ShiftRight: 'boost' };
+const TURN = 2.7, MOUSE_TURN = 0.0026; // how fast the keys and the mouse turn you
+
+function keyMaps(side) {
+  const shared = you.seats.length === 2;
+  if (fight?.firstPerson) return shared ? [side === 0 ? LEFT_FIRST : RIGHT_FIRST] : [OWN_FIRST];
+  return shared ? [side === 0 ? LEFT_KEYS : RIGHT_KEYS] : [LEFT_KEYS, RIGHT_KEYS];
+}
+/** Everything a side is doing right now, such as "up" and "fire". */
+function doing(side) {
+  const down = new Set(keyMaps(side).flatMap(m => Object.keys(m).filter(k => held.has(k)).map(k => m[k])));
+  if (held.has('Mouse') && you.seats.length === 1) down.add('fire');
+  return down;
+}
+const locked = () => document.pointerLockElement === canvas;
+function grabMouse() {
+  try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { /* the browser wants a click first */ }
+}
 
 function steer() {
+  if (!fight) return;
   for (const side of you.seats) {
-    // Sharing a keyboard: each side has its own keys. On your own PC, either set works.
-    const maps = you.seats.length === 2 ? [side === 0 ? LEFT_KEYS : RIGHT_KEYS] : [LEFT_KEYS, RIGHT_KEYS];
-    const down = new Set(maps.flatMap(m => Object.keys(m).filter(k => held.has(k)).map(k => m[k])));
-    const order = [side, down.has('right') - down.has('left'), down.has('down') - down.has('up'), down.has('fire')];
+    const down = doing(side), me = fight.fighters[side];
+    // Where we are aiming. First person: where we are looking. From above: at the mouse, once it has been clicked.
+    let aim = null;
+    if (fight.firstPerson) aim = look[side];
+    else if (mouseAim && you.seats.length === 1) { const [x, y] = toArena(...mouse); aim = Math.atan2(y - me.y, x - me.x); }
+    const order = [side, down.has('right') - down.has('left'), down.has('down') - down.has('up'), down.has('fire'), aim === null ? null : Math.round(aim * 400) / 400, down.has('boost')];
     if (sent.get(side) === String(order)) continue;
     sent.set(side, String(order));
     send('Steer', ...order);
   }
 }
 addEventListener('keydown', e => {
-  if (!fight || choosing || !(e.code in LEFT_KEYS || e.code in RIGHT_KEYS) || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!fight || choosing || e.ctrlKey || e.metaKey || e.altKey || !you.seats.some(side => keyMaps(side).some(m => e.code in m))) return;
   e.preventDefault();
+  if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') mouseAim = false; // attacking with the keys: face the way we walk again
   held.add(e.code);
   steer();
 });
 addEventListener('keyup', e => { if (held.delete(e.code)) steer(); });
 addEventListener('blur', () => { held.clear(); if (fight) steer(); });
 
-const hints = () => you.seats.length === 2 ? 'Left: W A S D and Space.  Right: arrow keys and Enter.'
-  : you.seats.length ? 'Move with W A S D, attack with Space.' : 'Enjoy the show!';
+// The mouse. From above it aims and a click attacks. In first person the first click lets it look around; after that a click attacks.
+canvas.addEventListener('pointerdown', e => {
+  if (!fight || choosing || you.seats.length !== 1 || e.button !== 0) return;
+  e.preventDefault();
+  if (fight.firstPerson && !locked()) { grabMouse(); return; }
+  if (!fight.firstPerson) { mouseAim = true; mouse = point(e); }
+  held.add('Mouse');
+  steer();
+});
+addEventListener('pointerup', () => { if (held.delete('Mouse')) steer(); });
+document.addEventListener('mousemove', e => {
+  if (locked() && fight?.firstPerson && you.seats.length === 1) look[you.seats[0]] += e.movementX * MOUSE_TURN;
+});
+canvas.addEventListener('contextmenu', e => { if (fight) e.preventDefault(); });
+
+function hints() {
+  if (!you.seats.length) return ['Enjoy the show!'];
+  const shared = you.seats.length === 2;
+  if (fight?.firstPerson) return shared
+    ? ['Left: W S to move, A D to turn, Space to attack, Shift to boost.', 'Right: arrow keys to move and turn, Enter to attack, Shift to boost.']
+    : ['Move with W A S D. Look with the mouse or the arrow keys.', 'Click or Space to attack. Shift to boost.'];
+  return shared ? ['Left: W A S D, Space to attack, Shift to boost.', 'Right: arrow keys, Enter to attack, Shift to boost.']
+    : ['Move with W A S D. Space attacks the way you walk, or aim and click with the mouse.', 'Shift to boost.'];
+}
 
 // ---- Draw, about 60 times a second ----
 
@@ -233,12 +353,29 @@ function sharpen(now) {
 
 function paint(now) {
   sharpen(now);
+  const dt = Math.min(0.1, (now - lastPaint) / 1000);
+  lastPaint = now;
+  if (state?.vote) $('voteclock').style.setProperty('--left', Math.max(0, (voteUntil - now) / (state.vote.seconds * 1000)));
   if (state) {
-    // Frames arrive 30 times a second; sliding between the last two makes movement smooth.
-    if (fight) drawFight(g, state, fight, before, Math.max(0, Math.min(1, (now - fightAt) / 33)), now, hints());
-    else drawBoard(g, state, ui, now);
+    if (fight) {
+      // Pictures arrive 60 times a second; sliding between two of them makes movement smooth.
+      const [frame, before, t] = between(now);
+      if (fight.firstPerson) {
+        for (const side of you.seats) { const down = doing(side); look[side] += (down.has('turnRight') - down.has('turnLeft')) * TURN * dt; }
+        steer();
+        const note = you.seats.length === 1 && !locked() ? 'Click to look around with the mouse' : null;
+        drawFirst(g, state, frame, before, t, now, { seats: you.seats, look, hints: hints(), note });
+      } else {
+        const aiming = mouseAim && you.seats.length === 1;
+        if (aiming) steer();
+        drawFight(g, state, frame, before, t, now, { hints: hints(), reticle: aiming ? [you.seats[0], ...toArena(...mouse)] : null });
+      }
+      canvas.style.cursor = hideCursor(frame) ? 'none' : '';
+    } else drawBoard(g, state, ui, now);
   }
   requestAnimationFrame(paint);
 }
+// While aiming with the mouse the arena draws its own crosshair, so the arrow is hidden.
+const hideCursor = frame => !frame.firstPerson && mouseAim && you.seats.length === 1 && !frame.over;
 showWords();
 requestAnimationFrame(paint);

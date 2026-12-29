@@ -4,6 +4,12 @@ import { INK, text, circle, healthColor, picture, stand } from './draw.js';
 import { calm, hex, blend, glow, tube, lines, ring, polygon, racers, bloom } from './neon.js';
 
 const WIDTH = 900, HEIGHT = 600, TAU = Math.PI * 2, CELL = 50, WHITE = '#ffffff', DANGER = '#ff3b52', ICE = '#9beeff';
+// Fighters are drawn at this size. 1 fills a lot of the arena; smaller leaves more room to dodge.
+const SMALL = 0.64;
+// The fighting area is 900 x 600, shrunk slightly and moved down to leave room for the health bars.
+const FIELD = 555 / 600, FIELD_LEFT = (900 - 900 * FIELD) / 2, FIELD_TOP = 60;
+/** Turns a spot on the screen into a spot in the arena, for aiming with the mouse. */
+export const toArena = (x, y) => [(x - FIELD_LEFT) / FIELD, (y - FIELD_TOP) / FIELD];
 const mix = (a, b, t) => a + (b - a) * t;
 const rand = (low, high) => low + Math.random() * (high - low);
 const pick = list => list[Math.floor(Math.random() * list.length)];
@@ -13,10 +19,10 @@ const LOOKS = {
   saber: ['army', WHITE], twinsaber: ['army', WHITE],
   laser: ['army', WHITE], prism: ['#ff4fd8', '#5df0ff'], lance: ['#ffd34d', '#fff6c4'], pulse: ['#ff5f7a', '#ffc2cc'], eyebeam: ['#6bff5a', '#e0ffd0'],
   torpedo: ['#ff2f6e', 'army'], plasma: ['#d95cff', '#ff9df0'], flame: ['#ff7a1f', '#ffd34d'], lightning: ['#7ab8ff', WHITE],
-  ice: [ICE, WHITE], vortex: ['#4dffd2', '#c8fff2'], nova: ['#ffb02e', '#ff5a2e'], sonic: ['#a77bff', '#e6d8ff'],
+  ice: [ICE, WHITE], vortex: ['#4dffd2', '#c8fff2'], nova: ['#ffb02e', '#ff5a2e'], sonic: ['#a77bff', '#e6d8ff'], disc: ['army', WHITE],
 };
 const PRISM = ['#ff4a5f', '#ffb02e', '#fff35c', '#5dff8f', '#4db8ff', '#c46bff'];
-const lookOf = (name, army) => (LOOKS[name] ?? LOOKS.plasma).map(c => c === 'army' ? army : c);
+export const lookOf = (name, army) => (LOOKS[name] ?? LOOKS.plasma).map(c => c === 'army' ? army : c);
 
 export const TWISTS = {
   Turbo: 'Overdrive! Everything is faster',
@@ -25,6 +31,7 @@ export const TWISTS = {
   Triple: 'Triple shot! Three for the price of one',
   Bouncy: 'Ricochet! Shots bounce off everything',
   WildRocks: 'Runaway blocks! Mind your head',
+  LightWalls: 'Light walls! Keep off the other trail',
 };
 
 // ---- Sparks, trails and shaking ----
@@ -85,6 +92,17 @@ export function fightEvents(frame, before, state) {
       burst(e.x, e.y, look, 50, { speed: 560, life: 600, size: 4 });
       shake = Math.max(shake, 7);
     } else if (e.kind === 'dash') burst(e.x, e.y, look, 16, { speed: 260 });
+    else if (e.kind === 'boost') { // a kick of light out of the back
+      burst(e.x, e.y + 14, [armies[e.who], WHITE], 18, { speed: 420, life: 320, toward: e.angle + Math.PI, spread: 1.1 });
+      effects.push({ ...e, kind: 'ping', color: armies[e.who], start: now, life: 240 });
+    } else if (e.kind === 'deflect') { // a light sword knocks a bolt back
+      burst(e.x, e.y, [armies[e.who], WHITE], 30, { speed: 520, life: 420, size: 3.5 });
+      effects.push({ ...e, kind: 'ping', color: WHITE, start: now, life: 300 });
+      shake = Math.max(shake, 5);
+    } else if (e.kind === 'zap') { // burned by a light wall
+      burst(e.x, e.y, [armies[1 - e.who], WHITE], 34, { speed: 460, life: 520, size: 3.5 });
+      shake = Math.max(shake, 6);
+    }
     else if (e.kind === 'bounce' || e.kind === 'fizzle') {
       burst(e.x, e.y, [WHITE, ...armies], 12, { speed: 300, life: 380 });
       effects.push({ ...e, kind: 'ping', color: WHITE, start: now, life: 220 });
@@ -106,7 +124,7 @@ export function fightEvents(frame, before, state) {
 
 /** The loser breaks up into glowing cubes, taken from the colours of its own picture. */
 function dissolve(f, side, state, now) {
-  const img = picture(state, f.name, side), army = armies[side], small = document.createElement('canvas'), n = 24, size = 102 / (1 - 2 * (img?.edge ?? 0));
+  const img = picture(state, f.name, side), army = armies[side], small = document.createElement('canvas'), n = 24, size = 102 * SMALL / (1 - 2 * (img?.edge ?? 0));
   small.width = small.height = n;
   const s = small.getContext('2d', { willReadFrequently: true });
   if (img) s.drawImage(img, 0, 0, n, n); else { s.fillStyle = army; s.fillRect(6, 4, 12, 18); }
@@ -117,7 +135,7 @@ function dissolve(f, side, state, now) {
       if (dots[at + 3] < 90) continue;
       const own = '#' + [0, 1, 2].map(i => dots[at + i].toString(16).padStart(2, '0')).join(''), gx = (side ? n - 1 - x : x) - n / 2 + 0.5, gy = y - n / 2 + 0.5;
       const angle = Math.atan2(gy, gx) + rand(-0.5, 0.5), v = rand(30, 230);
-      cubes.push({ x: f.x + gx * size / n, y: f.y - 17 + gy * size / n, vx: Math.cos(angle) * v, vy: Math.sin(angle) * v - 40, size: size / n, color: blend(own, army, 0.45), wait: 90 + (n - y) * 9 + rand(0, 90), life: rand(900, 1700), start: now });
+      cubes.push({ x: f.x + gx * size / n, y: f.y - 17 * SMALL + gy * size / n, vx: Math.cos(angle) * v, vy: Math.sin(angle) * v - 40, size: size / n, color: blend(own, army, 0.45), wait: 90 + (n - y) * 9 + rand(0, 90), life: rand(900, 1700), start: now });
     }
   burst(f.x, f.y, [army, WHITE], 90, { speed: 760, life: 1100, size: 4 });
   effects.push({ kind: 'knockout', x: f.x, y: f.y, color: army, start: now, life: 900 });
@@ -206,7 +224,7 @@ function pillar(g, x, y, r, turn, color) {
 
 // A white copy of a creature, for the flash when it is hit.
 const whites = new Map();
-function white(img) {
+export function white(img) {
   if (whites.has(img)) return whites.get(img);
   const copy = document.createElement('canvas');
   copy.width = img.naturalWidth || img.width; copy.height = img.naturalHeight || img.height; copy.edge = img.edge;
@@ -218,18 +236,25 @@ function white(img) {
   return copy;
 }
 
-/** The wall of light each fighter leaves behind. */
-function lightTrail(g, i, now) {
-  const trail = trails[i] = trails[i].filter(p => now - p.t < 750), color = armies[i];
+/**
+ * The wall of light each fighter leaves behind. Normally it is only for show and fades quickly.
+ * With the light walls twist the server sends the real walls: they last longer, stand taller and burn the other fighter.
+ */
+function lightTrail(g, i, now, real) {
+  const color = armies[i], foot = 32 * SMALL;
+  trails[i] = trails[i].filter(p => now - p.t < 750);
+  const trail = real ? real.map(([x, y, age]) => ({ x, y: y + foot, left: Math.min(1, (1 - age / 2.4) * 2.5), live: age > 0.3 }))
+    : trails[i].map(p => ({ x: p.x, y: p.y, left: 1 - (now - p.t) / 750, live: false }));
   g.save();
   g.globalCompositeOperation = 'lighter';
   for (let n = 1; n < trail.length; n++) {
-    const a = trail[n - 1], b = trail[n], left = 1 - (now - b.t) / 750, tall = 20 * left;
+    const a = trail[n - 1], b = trail[n], left = Math.max(0, b.left), tall = real ? 8 + 18 * left : 14 * left;
     if (Math.hypot(a.x - b.x, a.y - b.y) > 60) continue;
-    g.globalAlpha = 0.3 * left; g.fillStyle = color;
+    g.globalAlpha = (real ? (b.live ? 0.55 : 0.2) : 0.3) * left; g.fillStyle = color;
     g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(b.x, b.y - tall); g.lineTo(a.x, a.y - tall); g.fill();
-    g.globalAlpha = 0.9 * left; g.strokeStyle = blend(color, WHITE, 0.35); g.lineWidth = 2;
+    g.globalAlpha = (real && !b.live ? 0.4 : 0.95) * left; g.strokeStyle = blend(color, WHITE, real ? 0.6 : 0.35); g.lineWidth = real ? 2.6 : 2;
     g.beginPath(); g.moveTo(a.x, a.y - tall); g.lineTo(b.x, b.y - tall); g.stroke();
+    if (real && b.live) { g.globalAlpha = 0.8 * left; g.lineWidth = 1.5; g.strokeStyle = color; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
   }
   g.restore();
 }
@@ -241,7 +266,11 @@ function blade(g, x, y, angle, length, color, alpha = 1) {
   tube(g, path, color, 6 * hum, alpha);
 }
 
+const shrink = (g, x, y) => { g.translate(x, y); g.scale(SMALL, SMALL); g.translate(-x, -y); };
+
 function fighter(g, state, f, i, x, y, now, moving, starting, onTop) {
+  g.save();
+  shrink(g, x, y);
   const color = armies[i], across = Math.cos(f.angle), facingLeft = Math.abs(across) < 0.1 ? i === 1 : across < 0, way = facingLeft ? -1 : 1;
   const step = Math.abs(Math.sin(walked[i])), kick = f.ready < 0.25 ? 1 - f.ready * 4 : 0, size = 102, foot = y + 32, twin = f.look === 'twinsaber', armed = twin || f.look === 'saber';
 
@@ -262,6 +291,7 @@ function fighter(g, state, f, i, x, y, now, moving, starting, onTop) {
       if (twin) blade(g, ...hand, idle + sway + Math.PI, 36, color);
       return;
     }
+    const reach = swing.range / SMALL; // how far the sword really reaches, whatever size the fighter is drawn
     const age = Math.min(1, (now - swing.start) / 200), turn = swing.back ? -1 : 1, at = swing.angle + turn * (age * age * (3 - 2 * age) - 0.5) * swing.arc, fade = 1 - Math.max(0, (now - swing.start - 200) / 60);
     g.save();
     g.globalCompositeOperation = 'lighter';
@@ -269,10 +299,10 @@ function fighter(g, state, f, i, x, y, now, moving, starting, onTop) {
       const back = at - turn * n * 0.13;
       if (Math.abs(back - swing.angle) > swing.arc / 2) break;
       g.globalAlpha = 0.34 * (1 - n / 12) * fade; g.fillStyle = color;
-      g.beginPath(); g.arc(x, y - 10, swing.range + 10, back - 0.14, back + 0.02); g.arc(x, y - 10, 24, back + 0.02, back - 0.14, true); g.fill();
+      g.beginPath(); g.arc(x, y - 10, reach + 10, back - 0.14, back + 0.02); g.arc(x, y - 10, 24, back + 0.02, back - 0.14, true); g.fill();
     }
     g.restore();
-    blade(g, x + Math.cos(at) * 18, y - 10 + Math.sin(at) * 18, at, swing.range - 6, color, fade);
+    blade(g, x + Math.cos(at) * 18, y - 10 + Math.sin(at) * 18, at, reach - 6, color, fade);
     if (twin) blade(g, x - Math.cos(at) * 6, y - 10 - Math.sin(at) * 6, at + Math.PI, 44, color, fade);
   };
 
@@ -298,7 +328,7 @@ function fighter(g, state, f, i, x, y, now, moving, starting, onTop) {
     text(g, f.letter, 0, -34, 34, WHITE, 'center', 700);
   }
   g.restore();
-  if (swing) onTop.push(swords); else if (starting <= 1.5) swords();
+  if (swing) onTop.push(() => { g.save(); shrink(g, x, y); swords(); g.restore(); }); else if (starting <= 1.5) swords();
 
   if (f.shielded) { // a shell of light
     glow(g, x, y, 95, '#ffd34d', 0.6);
@@ -308,6 +338,8 @@ function fighter(g, state, f, i, x, y, now, moving, starting, onTop) {
     const ready = f.ready >= 1, cos = Math.cos(f.angle), sin = Math.sin(f.angle), at = (far, off) => [x + cos * far - sin * off, y + sin * far + cos * off];
     tube(g, lines(at(52, -8), at(62, 0), at(52, 8)), ready ? WHITE : color, 2.5, ready ? 1 : 0.35);
   }
+  if (f.boosting && !calm.matches) for (let n = 1; n < 4; n++) glow(g, x - Math.cos(f.angle) * n * 26, y - Math.sin(f.angle) * n * 26, 60 - n * 10, color, 0.5 - n * 0.1);
+  g.restore();
 }
 
 // ---- Weapons ----
@@ -330,6 +362,11 @@ function drawShot(g, s, x, y, now) {
   g.rotate(s.angle);
   if (s.look === 'laser') {
     tube(g, lines([-46, 0], [14, 0]), main, 5); glow(g, 14, 0, 18, WHITE, 0.9);
+  } else if (s.look === 'disc') { // a spinning ring of light
+    g.rotate(-s.angle);
+    tube(g, ring(0, 0, r * 1.25), main, 3.2);
+    tube(g, ring(0, 0, r * 0.6, turn, turn + 4), WHITE, 1.6);
+    glow(g, 0, 0, r * 1.2, WHITE, 0.5);
   } else if (s.look === 'prism') { // a rainbow that runs along the beam
     PRISM.forEach((c, i) => tube(g, lines([-58, (i - 2.5) * 5 + 2 * Math.sin(now / 50 + i)], [-12, (i - 2.5) * 3.4], [14, 0]), c, 2, 0.8));
     glow(g, 14, 0, 14, WHITE, 0.7);
@@ -396,7 +433,7 @@ function drawEffects(g, now) {
         for (let n = 0; n < 4; n++) { const a = n * TAU / 4 + 0.5; tube(g, lines([e.x - Math.cos(a) * far * part, e.y - Math.sin(a) * far * part], [e.x + Math.cos(a) * far * part, e.y + Math.sin(a) * far * part]), WHITE, 1.5, part * 0.8); }
       }
       g.globalAlpha = Math.min(1, left * 2);
-      const size = 26 + e.amount * 1.5, y = e.y - 74 - age * 38;
+      const size = 22 + e.amount * 1.5, y = e.y - 56 - age * 32;
       text(g, `-${e.amount}`, e.x + 2, y + 2, size, INK, 'center', 700); text(g, `-${e.amount}`, e.x, y, size, WHITE, 'center', 700);
       g.globalAlpha = 1;
     } else if (e.kind === 'shot' || e.kind === 'ping') {
@@ -415,7 +452,7 @@ function drawEffects(g, now) {
   }
 }
 
-function arena(g, state, fight, before, t, now) {
+function arena(g, state, fight, before, t, now, reticle) {
   const danger = fight.suddenDeath, light = hex(state.armies[state.isDay ? 0 : 1].color), icy = fight.twist === 'Ice';
   g.drawImage(floor(icy ? ICE : light, icy, g.canvas.width / 900), 0, 0, WIDTH, HEIGHT);
   if (danger) { g.fillStyle = `rgba(255,30,60,${0.16 + 0.07 * Math.sin(now / 200)})`; g.fillRect(0, 0, WIDTH, HEIGHT); }
@@ -434,8 +471,9 @@ function arena(g, state, fight, before, t, now) {
   const places = fight.fighters.map((f, i) => [mix(before.fighters[i].x, f.x, t), mix(before.fighters[i].y, f.y, t)]);
   fight.fighters.forEach((f, i) => {
     const [x, y] = places[i], last = trails[i].at(-1);
-    if (f.health > 0 && (!last || Math.hypot(last.x - x, last.y - y - 28) > 4)) trails[i].push({ x, y: y + 28, t: now });
-    lightTrail(g, i, now);
+    const foot = y + 32 * SMALL;
+    if (f.health > 0 && (!last || Math.hypot(last.x - x, last.y - foot) > 4)) trails[i].push({ x, y: foot, t: now });
+    lightTrail(g, i, now, fight.walls?.[i]);
   });
 
   // Further up the screen is further away, so draw from top to bottom.
@@ -445,8 +483,8 @@ function arena(g, state, fight, before, t, now) {
   });
   fight.fighters.forEach((f, i) => {
     const old = before.fighters[i], moving = Math.hypot(f.x - old.x, f.y - old.y);
-    walked[i] += moving * 0.02;
-    if (f.health > 0) things.push({ y: places[i][1], draw() { fighter(g, state, f, i, ...places[i], now, moving > 0.5, fight.countdown, onTop); } });
+    walked[i] += moving * 0.06;
+    if (f.health > 0) things.push({ y: places[i][1], draw() { fighter(g, state, f, i, ...places[i], now, moving > 0.25, fight.countdown, onTop); } });
   });
   things.sort((a, b) => a.y - b.y).forEach(thing => thing.draw());
   onTop.forEach(draw => draw());
@@ -455,6 +493,13 @@ function arena(g, state, fight, before, t, now) {
   for (const s of fight.shots) {
     const old = before.shots.find(o => o.id === s.id) ?? s;
     drawShot(g, s, mix(old.x, s.x, t), mix(old.y, s.y, t), now);
+  }
+
+  if (reticle) { // where the mouse is aiming, with a faint line from the fighter
+    const [side, x, y] = reticle, [fx, fy] = places[side], color = armies[side], far = Math.hypot(x - fx, y - fy);
+    if (far > 46) { g.save(); g.setLineDash([3, 9]); g.strokeStyle = color; g.globalAlpha = 0.35; g.lineWidth = 1.5; g.beginPath(); g.moveTo(fx + (x - fx) * 42 / far, fy + (y - fy) * 42 / far); g.lineTo(x, y); g.stroke(); g.restore(); }
+    tube(g, ring(x, y, 11), color, 1.6);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) tube(g, lines([x + dx * 7, y + dy * 7], [x + dx * 17, y + dy * 17]), WHITE, 1.4);
   }
 }
 
@@ -479,14 +524,16 @@ function healthBar(g, side, f, dt, now) {
   }
   g.fillStyle = INK;
   for (let n = 1; n < 20; n++) g.fill(slab(n / 20 - 0.0022, n / 20 + 0.0022, 30, 14));
-  g.fillStyle = '#16223a'; g.fill(slab(0, 1, 49, 4));
-  g.fillStyle = f.ready >= 1 ? WHITE : armies[side]; g.fill(slab(0, Math.max(0, Math.min(1, f.ready)), 49, 4));
+  g.fillStyle = '#16223a'; g.fill(slab(0, 1, 48, 4)); g.fill(slab(0, 0.3, 54, 3));
+  g.fillStyle = f.ready >= 1 ? WHITE : armies[side]; g.fill(slab(0, Math.max(0, Math.min(1, f.ready)), 48, 4));
+  // The short pink bar is the boost: full means ready to go.
+  g.fillStyle = f.boost >= 1 ? '#ff4fd8' : '#7a2a6a'; g.fill(slab(0, 0.3 * Math.max(0, Math.min(1, f.boost)), 54, 3));
   text(g, f.name.toUpperCase(), side ? 866 : 34, 16, 18, blend(armies[side], WHITE, 0.3), side ? 'right' : 'left', 700);
   text(g, f.attack, side ? 480 : 420, 16, 14, '#a9bcd6', side ? 'left' : 'right', 400);
 }
 
 let lastDraw = 0, overSince = 0;
-export function drawFight(g, state, fight, before, t, now, hints) {
+export function drawFight(g, state, fight, before, t, now, { hints, reticle }) {
   const dt = Math.min(0.1, (now - lastDraw) / 1000);
   lastDraw = now;
   if (!fight.over) overSince = now;
@@ -497,16 +544,15 @@ export function drawFight(g, state, fight, before, t, now, hints) {
   g.save();
   g.lineJoin = g.lineCap = 'round';
 
-  // The fighting area is 900x600, shrunk slightly to leave room for the health bars.
-  const scale = 555 / 600, field = () => {
-    g.translate((900 - 900 * scale) / 2, 60);
-    g.scale(scale, scale);
+  const field = () => {
+    g.translate(FIELD_LEFT, FIELD_TOP);
+    g.scale(FIELD, FIELD);
     g.beginPath(); g.rect(0, 0, WIDTH, HEIGHT); g.clip();
   };
   g.save();
   field();
   g.translate(rand(-shake, shake), rand(-shake, shake));
-  arena(g, state, fight, before, t, now);
+  arena(g, state, fight, before, t, now, fight.over || fight.countdown > 0 ? null : reticle);
   drawCubes(g, now);
   drawSparks(g, now);
   drawEffects(g, now);
@@ -540,7 +586,7 @@ export function drawFight(g, state, fight, before, t, now, hints) {
     text(g, String(n), 450, 300, 110 + (1 - part) * 60, WHITE, 'center', 700); g.restore();
     g.fillStyle = 'rgba(3,6,14,.86)'; g.fillRect(0, 500, WIDTH, 48);
     text(g, TWISTS[fight.twist] ?? 'Fight!', 450, 525, 24, WHITE, 'center', 700);
-  } else if (fight.countdown > 0) banner(light, 'Battle!', TWISTS[fight.twist] ?? 'Fight!', hints);
+  } else if (fight.countdown > 0) banner(light, 'Battle!', TWISTS[fight.twist] ?? 'Fight!', ...hints);
   g.restore();
 
   fight.fighters.forEach((f, i) => healthBar(g, i, f, dt, now));

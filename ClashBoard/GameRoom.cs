@@ -12,8 +12,10 @@ public sealed class GameRoom : BackgroundService
 {
     sealed class Player { public required string Id; public string Name = "Player"; public long Queue; }
     sealed class Connection { public required Player Player; public bool NeedsState = true; public Task Sending = Task.CompletedTask; }
+    /// <summary>Before a battle each side says how it wants to fight. Null means that side hasn't chosen yet.</summary>
+    sealed class Ballot { public readonly bool?[] FirstPerson = new bool?[2]; public double Left = VoteSeconds; }
 
-    const double ResultSeconds = 2.5;
+    const double ResultSeconds = 2.5, VoteSeconds = 12;
 
     readonly Lock gate = new();
     readonly IHubContext<GameHub> hub;
@@ -25,7 +27,9 @@ public sealed class GameRoom : BackgroundService
     readonly Player?[] seats = new Player?[2];
     Match match;
     Arena? arena;
+    Ballot? ballot;
     double resultLeft;
+    long frameNo;
     string? notice;
     long queue;
 
@@ -100,26 +104,50 @@ public sealed class GameRoom : BackgroundService
             if (PlayerOf(connectionId) is not { } player || seats[(int)match.Turn] != player || !BothReady) return;
             if (!action()) return;
             notice = null;
-            if (match.Fight is { } fight)
+            if (match.Fight is not null)
             {
-                bool sunAttacks = fight.Attacker.Side == Side.Sun;
-                var (sun, night) = sunAttacks ? (fight.Attacker, fight.Defender) : (fight.Defender, fight.Attacker);
-                int t = match.Roster.Toughness;
-                var (sunType, nightType) = (match.FightType(sun), match.FightType(night));
-                int sunHealth = match.FightHealth(sun) * t, nightHealth = match.FightHealth(night) * t;
-                arena = new Arena(sunType, sunHealth, nightType, nightHealth, Random.Shared.NextDouble() * Math.Tau,
-                    match.Roster.Chaos ? Arena.RandomTwist(sunType, nightType, Random.Shared) : Twist.None);
-                resultLeft = ResultSeconds;
+                // A battle is about to start. Unless pieces.json has already decided, the two players vote on how to fight it.
+                if (match.Roster.FirstPerson == "vote") ballot = new();
+                else StartFight(match.Roster.FirstPerson == "always");
             }
             Changed();
         }
     }
 
-    public void Steer(string connectionId, int side, int dx, int dy, bool fire)
+    /// <summary>First person only happens when both sides ask for it. One player holding both seats answers for both.</summary>
+    public void Vote(string connectionId, int side, bool firstPerson)
+    {
+        lock (gate)
+        {
+            if (ballot is null || side is not (0 or 1) || PlayerOf(connectionId) is not { } player || seats[side] != player) return;
+            for (int s = 0; s < 2; s++)
+                if (seats[s] == player && (s == side || seats[0] == seats[1])) ballot.FirstPerson[s] = firstPerson;
+            if (ballot.FirstPerson.All(v => v is not null)) StartFight(ballot.FirstPerson.All(v => v == true));
+            Changed();
+        }
+    }
+
+    void StartFight(bool firstPerson)
+    {
+        ballot = null;
+        var fight = match.Fight!;
+        bool sunAttacks = fight.Attacker.Side == Side.Sun;
+        var (sun, night) = sunAttacks ? (fight.Attacker, fight.Defender) : (fight.Defender, fight.Attacker);
+        int t = match.Roster.Toughness;
+        var (sunType, nightType) = (match.FightType(sun), match.FightType(night));
+        int sunHealth = match.FightHealth(sun) * t, nightHealth = match.FightHealth(night) * t;
+        arena = new Arena(sunType, sunHealth, nightType, nightHealth, Random.Shared.NextDouble() * Math.Tau,
+            match.Roster.Chaos ? Arena.RandomTwist(sunType, nightType, Random.Shared) : Twist.None, firstPerson);
+        resultLeft = ResultSeconds;
+        Changed();
+    }
+
+    /// <summary>aim is where the player is pointing by hand, or null to face the way they walk.</summary>
+    public void Steer(string connectionId, int side, int dx, int dy, bool fire, double? aim, bool boost)
     {
         lock (gate)
             if (side is 0 or 1 && arena is not null && PlayerOf(connectionId) is { } player && seats[side] == player)
-                arena.Fighters[side].SetInput(dx, dy, fire);
+                arena.Fighters[side].SetInput(dx, dy, fire, aim, boost);
     }
 
     public void NewGame(string connectionId)
@@ -139,6 +167,7 @@ public sealed class GameRoom : BackgroundService
             if (match.Over) WinnerStaysOn();
             match = new Match(roster);
             arena = null;
+            ballot = null;
             Changed();
         }
     }
@@ -191,7 +220,11 @@ public sealed class GameRoom : BackgroundService
                 {
                     bool stepped = false;
                     for (; owed >= Arena.Dt; owed -= Arena.Dt)
-                        if (arena is not null && BothReady) { StepFight(); stepped = true; }
+                    {
+                        if (ballot is not null && BothReady && (ballot.Left -= Arena.Dt) <= 0)
+                            StartFight(ballot.FirstPerson.All(v => v == true)); // anyone who didn't choose gets the view from above
+                        else if (arena is not null && BothReady) { StepFight(); stepped = true; }
+                    }
                     Send(stepped);
                     arena?.Events.Clear(); // each sound and flash is sent once
                 }
@@ -202,6 +235,7 @@ public sealed class GameRoom : BackgroundService
 
     void StepFight()
     {
+        frameNo++;
         if (!arena!.Over) { arena.Step(); return; }
         if ((resultLeft -= Arena.Dt) > 0) return;
 
@@ -225,7 +259,7 @@ public sealed class GameRoom : BackgroundService
                 c.Sending = hub.Clients.Client(id).SendAsync("state", state ??= DescribeState(), DescribeYou(c.Player));
             }
             else if (frame && arena is not null)
-                c.Sending = hub.Clients.Client(id).SendAsync("fight", fight ??= DescribeArena(arena));
+                c.Sending = hub.Clients.Client(id).SendAsync("fight", fight ??= DescribeArena(arena, frameNo));
         }
     }
 
@@ -262,24 +296,31 @@ public sealed class GameRoom : BackgroundService
             }).ToArray(),
             fallen = match.Fallen.Select(p => new { p.Id, side = (int)p.Side, letter = p.Type.Letter }).ToArray(),
             spells = match.Spells().Select(s => new { s.Id, s.Name, s.Hint, s.First, s.Hint2, second = s.Second?.Select(q => new[] { q.X, q.Y }), s.Used, s.Ready }).ToArray(),
-            fight = arena is null ? null : DescribeArena(arena),
+            vote = ballot is null ? null : new { left = Math.Round(ballot.Left, 1), seconds = VoteSeconds, firstPerson = ballot.FirstPerson },
+            fight = arena is null ? null : DescribeArena(arena, frameNo),
         };
     }
 
     static double R(double v) => Math.Round(v, 1);
 
-    static object DescribeArena(Arena a)
+    /// <summary>frame counts the steps of the clock, so browsers can line the pictures up evenly even if they arrive unevenly.</summary>
+    static object DescribeArena(Arena a, long frame)
     {
         return new
         {
+            frame, step = Arena.Dt, a.FirstPerson,
             a.Countdown, time = R(a.Time), a.Over,
             twist = a.Twist.ToString(),
+            // With the light walls twist the trails are real, so every screen has to draw the same ones.
+            walls = a.Twist != Twist.LightWalls ? null
+                : a.Trails.Select(t => t.Select(p => new[] { R(p.X), R(p.Y), Math.Round(a.Time - p.Born, 2) }).ToArray()).ToArray(),
             meteors = a.Meteors.Select(m => new { x = R(m.X), y = R(m.Y), left = Math.Round(m.Left, 2), r = Meteor.Radius }).ToArray(),
             suddenDeath = a.Time >= Arena.SuddenDeathAt,
             fighters = a.Fighters.Select(f => new
             {
                 letter = f.Type.Letter, f.Type.Name, attack = f.Type.Attack.Name, f.Type.Attack.Look, f.Health, f.MaxHealth, x = R(f.X), y = R(f.Y), angle = Math.Round(f.Angle, 3),
                 ready = Math.Round(1 - f.Cooldown / f.Type.Attack.Cooldown, 2), slowed = f.SlowLeft > 0, dashing = f.DashLeft > 0, shielded = f.ShieldLeft > 0,
+                f.Type.Attack.Kind, boost = Math.Round(1 - f.BoostWait / Fighter.BoostEvery, 2), boosting = f.BoostLeft > 0, aimed = f.Aim is not null,
             }).ToArray(),
             rocks = a.Rocks.Select(r => new[] { R(r.X), R(r.Y), r.R }).ToArray(),
             shots = a.Shots.Select(s => new { s.Id, s.Owner, x = R(s.X), y = R(s.Y), angle = Math.Round(Math.Atan2(s.Vy, s.Vx), 3), s.Attack.Size, s.Attack.Look }).ToArray(),

@@ -52,6 +52,11 @@ const sounds = {
   bounce: () => tone(1400, 2100, 0.06, 'triangle', 0.09),
   hit: () => { tone(300, 55, 0.2, 'square', 0.09); noise(3200, 400, 0.16, 0.16); },
   knockout: () => { [1320, 1100, 880, 660, 440, 330, 220, 110].forEach((f, i) => tone(f, f * 0.7, 0.13, 'square', 0.05, i * 0.07)); noise(5000, 120, 1, 0.16); tone(90, 28, 0.9, 'sine', 0.2); },
+  vote: () => [330, 440, 660].forEach((f, i) => tone(f, f * 1.01, 0.12, 'triangle', 0.09, i * 0.09)),
+  pick: () => { tone(660, 990, 0.09, 'square', 0.05); tone(990, 1320, 0.1, 'triangle', 0.06, 0.07); },
+  boost: () => { noise(600, 3200, 0.22, 0.13); tone(180, 620, 0.2, 'sawtooth', 0.05); },
+  deflect: () => { tone(2600, 900, 0.12, 'square', 0.07); tone(1300, 2000, 0.16, 'sawtooth', 0.05, 0.03); noise(5000, 2000, 0.12, 0.1); },
+  zap: () => { [0, 0.04, 0.08].forEach(d => noise(4000, 900, 0.07, 0.14, d)); tone(160, 60, 0.3, 'sawtooth', 0.1); },
   boom: () => { tone(1600, 60, 0.35, 'sawtooth', 0.08); tone(80, 26, 0.7, 'sine', 0.22); noise(1800, 90, 0.6, 0.2); },
   win: () => [392, 494, 587, 784, 988].forEach((f, i) => { tone(f, f * 1.001, 0.3, 'triangle', 0.13, i * 0.12); tone(f / 2, f / 2, 0.3, 'sawtooth', 0.03, i * 0.12); }),
   // Each kind of weapon can have its own sound. The names are the "look" words in pieces.json.
@@ -65,6 +70,7 @@ const sounds = {
   flame: () => { noise(400, 1500, 0.4, 0.2); tone(120, 60, 0.35, 'sawtooth', 0.06); },
   lightning: () => [0, 0.03, 0.07, 0.12].forEach(d => { noise(6000, 1500, 0.05, 0.16, d); tone(1800 * Math.random() + 400, 120, 0.05, 'square', 0.05, d); }),
   vortex: () => { noise(500, 2400, 0.35, 0.13); tone(300, 760, 0.3, 'sine', 0.07); },
+  disc: () => { tone(700, 1400, 0.25, 'sine', 0.08); tone(705, 1410, 0.25, 'triangle', 0.05); noise(2500, 5000, 0.2, 0.05); },
   sonic: () => { tone(1100, 180, 0.4, 'sine', 0.1); tone(1160, 190, 0.4, 'sine', 0.1); noise(3000, 300, 0.4, 0.09); },
 };
 export function play(name) { sounds[name]?.(); }

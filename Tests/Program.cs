@@ -129,7 +129,7 @@ Test("the phoenix can't be hurt while it explodes", () =>
     while (a.Countdown > 0) a.Step();
     a.Fighters[1].X = a.Fighters[0].X + 90; a.Fighters[1].Y = a.Fighters[0].Y;
     a.Fighters[1].SetInput(-1, 0, false); a.Fighters[1].SetInput(0, 0, true); a.Fighters[0].SetInput(0, 0, true);
-    for (int i = 0; i < 18; i++) a.Step();
+    for (double t = 0; t < 0.6; t += Arena.Dt) a.Step();
     return a.Fighters[0].Health == 36 && a.Fighters[1].Health < 24;
 });
 
@@ -240,8 +240,80 @@ Test("a fight nobody joins in still ends", () =>
 {
     var a = new Arena(Sun('G'), 57, Night('T'), 48);
     int steps = 0;
-    while (!a.Over && steps++ < 30 * 200) a.Step();
+    while (!a.Over && steps++ < 200 / Arena.Dt) a.Step();
     return a.Over;
+});
+
+// ---- Battle moves ----
+// y = 560 is a lane along the bottom wall that no pillar ever reaches.
+Arena Duel(char sun, char night, Twist twist = Twist.None, bool firstPerson = false)
+{
+    var a = new Arena(Sun(sun), 15, Night(night), 24, twist: twist, firstPerson: firstPerson);
+    while (a.Countdown > 0) a.Step();
+    (a.Fighters[0].X, a.Fighters[0].Y, a.Fighters[1].X, a.Fighters[1].Y) = (300, 560, 520, 560);
+    return a;
+}
+void Run(Arena a, double seconds) { for (double t = 0; t < seconds; t += Arena.Dt) a.Step(); }
+
+Test("a light sword swung in time sends a bolt back at the shooter", () =>
+{
+    var a = Duel('K', 'M');
+    a.Fighters[1].SetInput(-1, 0, false); a.Step();
+    a.Fighters[1].SetInput(0, 0, true);
+    while (a.Shots.Count == 0 || a.Shots[0].X > 380) a.Step();
+    a.Fighters[1].SetInput(0, 0, false);
+    a.Fighters[0].SetInput(0, 0, true);
+    Run(a, 1);
+    return a.Events.Any(e => e.Kind == "deflect") && a.Fighters[0].Health == 15 && a.Fighters[1].Health == 23;
+});
+Test("a bolt nobody swings at still hits", () =>
+{
+    var a = Duel('K', 'M');
+    a.Fighters[1].SetInput(-1, 0, false); a.Step();
+    a.Fighters[1].SetInput(0, 0, true);
+    Run(a, 1);
+    return a.Fighters[0].Health == 14 && a.Fighters[1].Health == 24;
+});
+Test("a boost is a burst of speed that has to recharge", () =>
+{
+    var a = Duel('K', 'M');
+    var f = a.Fighters[0];
+    f.SetInput(-1, 0, false, boost: true);
+    Run(a, 0.2); double first = 300 - f.X;
+    f.SetInput(-1, 0, false); a.Step();
+    double before = f.X;
+    f.SetInput(-1, 0, false, boost: true);
+    Run(a, 0.2); double second = before - f.X;
+    return first > 90 && second < 45 && f.BoostWait > 0;
+});
+Test("aiming by hand turns a fighter without moving it", () =>
+{
+    var a = Duel('A', 'M');
+    a.Fighters[0].SetInput(0, 0, false, aim: -1.2);
+    Run(a, 0.1);
+    a.Fighters[0].SetInput(0, 0, false, aim: double.NaN); // nonsense from a browser is ignored
+    return a.Fighters[0].Angle == -1.2 && (a.Fighters[0].X, a.Fighters[0].Y) == (300, 560) && a.Fighters[0].Aim is null;
+});
+Test("in first person, forwards is wherever the fighter is looking", () =>
+{
+    var a = Duel('K', 'M', firstPerson: true);
+    var f = a.Fighters[0];
+    f.X = 100; // the left edge, clear of every pillar
+    f.SetInput(0, -1, false, aim: -Math.PI / 2); // looking up the screen, pressing forwards
+    Run(a, 0.5);
+    bool forwards = f.Y < 500 && Math.Abs(f.X - 100) < 0.01;
+    f.SetInput(1, 0, false, aim: -Math.PI / 2); // a step to the right
+    double y = f.Y; Run(a, 0.5);
+    return forwards && f.X > 140 && Math.Abs(f.Y - y) < 12;
+});
+Test("with light walls, touching the other fighter's trail burns once and throws you back", () =>
+{
+    var a = Duel('K', 'M', Twist.LightWalls);
+    (a.Fighters[0].X, a.Fighters[0].Y) = (400, 470);
+    a.Fighters[1].SetInput(-1, 0, false); Run(a, 1.1);   // Night draws a wall along the bottom lane
+    a.Fighters[1].SetInput(0, 0, false);
+    a.Fighters[0].SetInput(0, 1, false); Run(a, 0.7);    // Sun walks down into it
+    return a.Events.Count(e => e.Kind == "zap") == 1 && a.Fighters[0].Health == 14 && a.Fighters[1].Health == 24 && a.Fighters[0].Y < 560;
 });
 
 var random = new Random(1);
@@ -257,7 +329,7 @@ Test("every attack can hit, and fighters stay inside the arena", () =>
             {
                 var a = new Arena(s, s.Health * roster.Toughness, n, n.Health * roster.Toughness, random.NextDouble() * 6);
                 Play(a, dealt);
-                good &= a.Fighters.All(f => f.X is >= 22 and <= 878 && f.Y is >= 22 and <= 578);
+                good &= a.Fighters.All(Inside);
             }
             if (dealt.Any(d => d == 0)) { good = false; Console.WriteLine($"     no damage in {s.Name} v {n.Name}: {dealt[0]}/{dealt[1]}"); }
         }
@@ -276,7 +348,7 @@ Test("every twist gives a battle that works and ends", () =>
             var (s, n) = (roster.Sun.Pieces[r.Next(6)], roster.Night.Pieces[r.Next(5)]);
             var a = new Arena(s, s.Health * 3, n, n.Health * 3, r.NextDouble() * 6, twist);
             Play(a, new int[2]);
-            if (a.Fighters.Any(f => double.IsNaN(f.X) || f.X is < 22 or > 878 || f.Y is < 22 or > 578)) return false;
+            if (!a.Fighters.All(Inside)) return false;
             times.Add(a.Time);
         }
         Console.WriteLine($"     {twist,-10} middle length {times.Order().ElementAt(30):0}s, longest {times.Max():0}s");
@@ -312,6 +384,8 @@ if (args.Contains("balance"))
 
 Console.WriteLine(failed == 0 ? "\nAll checks passed." : $"\n{failed} check(s) FAILED.");
 return failed;
+
+bool Inside(Fighter f) => f.X >= Fighter.Radius && f.X <= Arena.Width - Fighter.Radius && f.Y >= Fighter.Radius && f.Y <= Arena.Height - Fighter.Radius;
 
 // A rough stand-in for a human: short reaction time, imperfect decisions, keeps its preferred distance.
 void Play(Arena a, int[] dealt)

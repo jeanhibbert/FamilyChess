@@ -65,6 +65,23 @@ canvas { display: block; width: 100%; aspect-ratio: 900 / 620; touch-action: man
   width: min(94%, 430px); padding: 24px; display: grid; gap: 14px;
   background: rgb(6 11 22 / .95); border: 1px solid var(--glow); box-shadow: 0 0 44px color-mix(in srgb, var(--glow) 45%, transparent), inset 0 0 40px color-mix(in srgb, var(--glow) 12%, transparent);
 }
+#vote {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(94%, 520px); padding: 22px 24px; display: grid; gap: 12px; text-align: center;
+  background: rgb(6 11 22 / .95); border: 1px solid var(--glow); box-shadow: 0 0 44px color-mix(in srgb, var(--glow) 45%, transparent), inset 0 0 40px color-mix(in srgb, var(--glow) 12%, transparent);
+}
+#vote h2 { font-size: 26px; letter-spacing: .16em; text-shadow: 0 0 14px var(--glow); }
+#vote .choices { grid-template-columns: 1fr 1fr; }
+#vote button { display: grid; gap: 4px; padding: 16px 10px; }
+#vote button b { font-size: 19px; text-transform: uppercase; letter-spacing: .06em; }
+#vote button span { font-size: 13px; color: var(--soft); }
+#vote button[aria-pressed=true] { background: color-mix(in srgb, var(--glow) 30%, #0a1222); border-color: var(--glow); box-shadow: 0 0 22px color-mix(in srgb, var(--glow) 70%, transparent); }
+#votes { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+#votes .sun { color: color-mix(in srgb, var(--sun) 75%, white); }
+#votes .night { color: color-mix(in srgb, var(--legion) 75%, white); }
+#voteclock { height: 5px; background: #1b2942; }
+#voteclock i { display: block; height: 100%; width: calc(var(--left, 1) * 100%); background: var(--glow); box-shadow: 0 0 10px var(--glow); }
+#voterule { font-size: 13px; color: var(--soft); }
 #join h2 { font-size: 22px; text-align: center; }
 #join label { display: grid; gap: 4px; color: var(--soft); }
 #lan { font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }

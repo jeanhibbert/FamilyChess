@@ -2,7 +2,9 @@ namespace ClashBoard.Game;
 
 public sealed class Fighter
 {
-    public const double Radius = 22;
+    public const double Radius = 17;
+    /// <summary>A boost is a short burst of speed for getting out of trouble.</summary>
+    public const double BoostSeconds = 0.16, BoostSpeed = 620, BoostEvery = 1.5;
     public required PieceType Type { get; init; }
     public required int MaxHealth { get; init; }
     public int Health { get; set; }
@@ -13,25 +15,38 @@ public sealed class Fighter
     public double SlowLeft { get; set; }
     public double DashLeft { get; set; }
     public double ShieldLeft { get; set; }
-    internal double DashX, DashY, PushX, PushY, GlideX, GlideY;
+    public double BoostLeft { get; set; }
+    /// <summary>Seconds until the next boost is allowed.</summary>
+    public double BoostWait { get; set; }
+    /// <summary>A light sword is still sweeping: bolts that touch it are sent back.</summary>
+    public double GuardLeft { get; set; }
+    /// <summary>Where the player is aiming by hand (mouse or first person). Null means "face the way I walk".</summary>
+    public double? Aim { get; private set; }
+    internal double DashX, DashY, PushX, PushY, GlideX, GlideY, BoostX, BoostY, GuardAngle, WallSafe;
 
     int moveX, moveY;
-    bool fireHeld;
-    double pressLeft;
+    bool fireHeld, boostHeld;
+    double pressLeft, boostPress;
 
     /// <summary>One attack per press. A press slightly too early is remembered briefly so the controls feel fair.</summary>
-    public void SetInput(int dx, int dy, bool fire)
+    public void SetInput(int dx, int dy, bool fire, double? aim = null, bool boost = false)
     {
         moveX = Math.Sign(dx);
         moveY = Math.Sign(dy);
         if (fire && !fireHeld) pressLeft = 0.2;
         fireHeld = fire;
+        if (boost && !boostHeld) boostPress = 0.2;
+        boostHeld = boost;
+        Aim = aim is { } a && double.IsFinite(a) ? Math.IEEERemainder(a, 2 * Math.PI) : null;
     }
 
-    internal (double X, double Y) Direction()
+    /// <summary>Which way the player wants to go. In first person "up" means forwards, wherever they are looking.</summary>
+    internal (double X, double Y) Direction(bool firstPerson)
     {
-        double length = moveX != 0 && moveY != 0 ? Math.Sqrt(2) : 1;
-        return (moveX / length, moveY / length);
+        double length = moveX != 0 && moveY != 0 ? Math.Sqrt(2) : 1, x = moveX / length, y = moveY / length;
+        if (!firstPerson || Aim is not { } a) return (x, y);
+        double cos = Math.Cos(a), sin = Math.Sin(a);
+        return (-y * cos - x * sin, -y * sin + x * cos);
     }
 
     internal bool TakePress()
@@ -41,23 +56,36 @@ public sealed class Fighter
         return ready;
     }
 
+    internal bool TakeBoost()
+    {
+        bool ready = boostPress > 0 && BoostWait <= 0 && DashLeft <= 0 && ShieldLeft <= 0;
+        if (ready) boostPress = 0;
+        return ready;
+    }
+
     internal void Tick(double dt)
     {
         ShieldLeft = Math.Max(0, ShieldLeft - dt);
         Cooldown = Math.Max(0, Cooldown - dt);
         SlowLeft = Math.Max(0, SlowLeft - dt);
+        BoostWait = Math.Max(0, BoostWait - dt);
+        GuardLeft = Math.Max(0, GuardLeft - dt);
+        WallSafe = Math.Max(0, WallSafe - dt);
         pressLeft = Math.Max(0, pressLeft - dt);
-        PushX *= 0.8;
-        PushY *= 0.8;
+        boostPress = Math.Max(0, boostPress - dt);
+        PushX *= Arena.PushFade;
+        PushY *= Arena.PushFade;
     }
 }
 
 public sealed class Shot
 {
     public required int Id { get; init; }
-    public required int Owner { get; init; }
+    public required int Owner { get; set; }
     public required Attack Attack { get; init; }
     public double X, Y, Vx, Vy, Left;
+    /// <summary>How far it has gone since it was fired or knocked back.</summary>
+    public double Flown;
     public int Bounces;
 }
 
@@ -74,7 +102,7 @@ public sealed class Wave
 public sealed record ArenaEvent(string Kind, double X, double Y, double Angle = 0, double Range = 0, double Arc = 0, int Who = 0, int Amount = 0);
 
 /// <summary>A random extra rule that makes one battle go wild.</summary>
-public enum Twist { None, Turbo, Meteors, Ice, Triple, Bouncy, WildRocks }
+public enum Twist { None, Turbo, Meteors, Ice, Triple, Bouncy, WildRocks, LightWalls }
 
 public sealed class Meteor
 {
@@ -84,19 +112,34 @@ public sealed class Meteor
     public double Left = 1.1;
 }
 
-/// <summary>One real-time fight, advanced in fixed steps of 1/30 second. Fighter 0 is Sun (left), fighter 1 is Night (right).</summary>
+/// <summary>
+/// One real-time fight, advanced in fixed steps of 1/60 second. Fighter 0 is Sun (left), fighter 1 is Night (right).
+/// The rules are the same whether the players watch from above or through their fighter's eyes.
+/// </summary>
 public sealed class Arena
 {
-    public const double Width = 900, Height = 600, Dt = 1 / 30.0;
+    public const double Width = 900, Height = 600, Dt = 1 / 60.0;
     public const double SuddenDeathAt = 60;
-    const double AimHelp = 28 * Math.PI / 180;
+    /// <summary>How long a light wall stays, and how new a piece of it must be before it burns.</summary>
+    public const double WallSeconds = 2.4, WallDelay = 0.3;
+    // Walking only has eight directions, so a nearly-right aim is nudged onto the target. Aiming by hand gets far less help.
+    const double AimHelp = 28 * Math.PI / 180, HandAimHelp = 5 * Math.PI / 180;
+    // A bolt fired from right beside you is too quick to block: it has to have flown this far first.
+    const double GuardSeconds = 0.22, TooCloseToBlock = 90;
+    /// <summary>Things that fade a bit every step are written "per 1/30 second", so they feel the same at any step size.</summary>
+    static double PerStep(double per30th) => 1 - Math.Pow(1 - per30th, Dt * 30);
+    internal static readonly double PushFade = 1 - PerStep(0.2);
+    static readonly double Grip = PerStep(0.55), IceGrip = PerStep(0.07);
 
     public Fighter[] Fighters { get; }
     public (double X, double Y, double R)[] Rocks { get; private set; } = [];
     public List<Shot> Shots { get; } = [];
     public List<Wave> Waves { get; } = [];
     public List<Meteor> Meteors { get; } = [];
+    /// <summary>Where each fighter has just been. With the light walls twist, the other fighter's trail burns.</summary>
+    public List<(double X, double Y, double Born)>[] Trails { get; } = [[], []];
     public Twist Twist { get; }
+    public bool FirstPerson { get; }
     public List<ArenaEvent> Events { get; } = [];
     public double Countdown { get; private set; } = 3;
     public double Time { get; private set; }
@@ -107,10 +150,11 @@ public sealed class Arena
     int nextShotId, suddenDeathHits;
     double nextMeteor = 0.5;
 
-    public Arena(PieceType sun, int sunHealth, PieceType night, int nightHealth, double phase = 0, Twist twist = Twist.None)
+    public Arena(PieceType sun, int sunHealth, PieceType night, int nightHealth, double phase = 0, Twist twist = Twist.None, bool firstPerson = false)
     {
         this.phase = phase;
         Twist = twist;
+        FirstPerson = firstPerson;
         random = new Random((int)(phase * 1000));
         Fighters =
         [
@@ -135,6 +179,7 @@ public sealed class Arena
         foreach (var s in Shots.ToArray()) MoveShot(s);
         foreach (var w in Waves.ToArray()) MoveWave(w);
         if (Twist == Twist.Meteors) DropMeteors();
+        if (Twist == Twist.LightWalls) GrowWalls();
 
         // After a minute the arena itself hurts both fighters, so nobody can hide forever.
         if (Time >= SuddenDeathAt + suddenDeathHits * 3)
@@ -148,7 +193,7 @@ public sealed class Arena
     /// <summary>Picks a twist that makes a difference for these two attacks.</summary>
     public static Twist RandomTwist(PieceType a, PieceType b, Random random)
     {
-        var twists = new List<Twist> { Twist.Turbo, Twist.Meteors, Twist.Ice, Twist.WildRocks };
+        var twists = new List<Twist> { Twist.Turbo, Twist.Meteors, Twist.Ice, Twist.WildRocks, Twist.LightWalls };
         if (a.Attack.Kind == "shot" || b.Attack.Kind == "shot") twists.AddRange([Twist.Triple, Twist.Bouncy]);
         return twists[random.Next(twists.Count)];
     }
@@ -172,6 +217,39 @@ public sealed class Arena
             Events.Add(new("boom", m.X, m.Y, Range: Meteor.Radius));
             for (int i = 0; i < 2; i++)
                 if (Fighters[i].ShieldLeft <= 0 && Distance(m.X, m.Y, Fighters[i].X, Fighters[i].Y) < Meteor.Radius) Hurt(i, 2);
+        }
+    }
+
+    /// <summary>Each fighter leaves a wall of light behind. Touching the other fighter's wall burns and throws you back.</summary>
+    void GrowWalls()
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            var (f, trail) = (Fighters[i], Trails[i]);
+            trail.RemoveAll(p => Time - p.Born > WallSeconds);
+            if (trail.Count == 0 || Distance(trail[^1].X, trail[^1].Y, f.X, f.Y) > 14) trail.Add((f.X, f.Y, Time));
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            var (f, wall) = (Fighters[i], Trails[1 - i]);
+            if (f.WallSafe > 0 || f.ShieldLeft > 0) continue;
+            for (int n = 1; n < wall.Count; n++)
+            {
+                var (a, b) = (wall[n - 1], wall[n]);
+                // The newest part doesn't count, so fighters can still stand toe to toe.
+                if (Time - b.Born < WallDelay || Distance(a.X, a.Y, b.X, b.Y) > 60) continue;
+                double dx = b.X - a.X, dy = b.Y - a.Y, t = Math.Clamp(((f.X - a.X) * dx + (f.Y - a.Y) * dy) / Math.Max(0.001, dx * dx + dy * dy), 0, 1);
+                double wx = a.X + t * dx, wy = a.Y + t * dy, d = Distance(wx, wy, f.X, f.Y);
+                if (d >= Fighter.Radius) continue;
+                f.WallSafe = 0.8;
+                Hurt(i, 1);
+                var (ax, ay) = d > 0.5 ? ((f.X - wx) / d, (f.Y - wy) / d) : (-dy, dx); // straight back off the wall
+                double length = Math.Max(0.001, Math.Sqrt(ax * ax + ay * ay));
+                f.PushX += ax / length * 420;
+                f.PushY += ay / length * 420;
+                Events.Add(new("zap", wx, wy, Who: i));
+                break;
+            }
         }
     }
 
@@ -200,15 +278,34 @@ public sealed class Arena
         }
         else
         {
-            var (dx, dy) = f.ShieldLeft > 0 ? (0, 0) : f.Direction(); // a shielded fighter stands still
-            if (dx != 0 || dy != 0) f.Angle = Math.Atan2(dy, dx);
+            var (dx, dy) = f.ShieldLeft > 0 ? (0, 0) : f.Direction(FirstPerson); // a shielded fighter stands still
+            if (f.Aim is { } aim) f.Angle = aim;
+            else if (dx != 0 || dy != 0) f.Angle = Math.Atan2(dy, dx);
+
+            if (f.TakeBoost())
+            {
+                var (bx, by) = dx != 0 || dy != 0 ? (dx, dy) : (Math.Cos(f.Angle), Math.Sin(f.Angle));
+                (f.BoostX, f.BoostY) = (bx * Fighter.BoostSpeed, by * Fighter.BoostSpeed);
+                f.BoostLeft = Fighter.BoostSeconds;
+                f.BoostWait = Fighter.BoostEvery;
+                Events.Add(new("boost", f.X, f.Y, Math.Atan2(by, bx), Who: i));
+            }
             double speed = PieceType.Speeds[f.Type.Speed] * (f.SlowLeft > 0 ? 0.5 : 1) * (Twist == Twist.Turbo ? 1.6 : 1);
-            // On ice you speed up and slow down gradually, so you slide.
-            double grip = Twist == Twist.Ice ? 0.07 : 1;
+            // A fighter takes a moment to get going and to stop. On ice it takes much longer, so you slide.
+            double grip = Twist == Twist.Ice ? IceGrip : Grip;
             f.GlideX += (dx * speed - f.GlideX) * grip;
             f.GlideY += (dy * speed - f.GlideY) * grip;
-            vx += f.GlideX;
-            vy += f.GlideY;
+            if (f.BoostLeft > 0)
+            {
+                f.BoostLeft -= Dt;
+                vx += f.BoostX;
+                vy += f.BoostY;
+            }
+            else
+            {
+                vx += f.GlideX;
+                vy += f.GlideY;
+            }
         }
         f.X += vx * Dt;
         f.Y += vy * Dt;
@@ -255,9 +352,8 @@ public sealed class Arena
         f.Cooldown = Twist == Twist.Turbo ? a.Cooldown / 2 : a.Cooldown;
         f.ShieldLeft = a.Shield;
 
-        // Movement only has eight directions, so a nearly-right aim is nudged onto the target.
         double toFoe = Math.Atan2(foe.Y - f.Y, foe.X - f.X);
-        if (AngleBetween(f.Angle, toFoe) < AimHelp) f.Angle = toFoe;
+        if (AngleBetween(f.Angle, toFoe) < (f.Aim is null ? AimHelp : HandAimHelp)) f.Angle = toFoe;
         double cos = Math.Cos(f.Angle), sin = Math.Sin(f.Angle);
 
         switch (a.Kind)
@@ -267,6 +363,10 @@ public sealed class Arena
                 double gap = Distance(f.X, f.Y, foe.X, foe.Y) - 2 * Fighter.Radius;
                 if (gap <= a.Range - Fighter.Radius + 4 && AngleBetween(f.Angle, toFoe) <= a.Arc * Math.PI / 360 && CanSee(f.X, f.Y, foe))
                     Hit(i, a, f.Angle);
+                // The blade keeps sweeping for a moment. Any bolt it meets goes back the way the fighter is facing.
+                f.GuardLeft = GuardSeconds;
+                f.GuardAngle = f.Angle;
+                foreach (var s in Shots.Where(s => s.Owner != i)) TryDeflect(s, f, i);
                 break;
             case "shot":
                 Events.Add(new("shot", f.X, f.Y, f.Angle, Who: i));
@@ -288,6 +388,21 @@ public sealed class Arena
                 Waves.Add(new() { Owner = i, Attack = a, X = f.X, Y = f.Y });
                 break;
         }
+    }
+
+    /// <summary>Returns true if the fighter's sweeping light sword caught the shot and sent it back.</summary>
+    bool TryDeflect(Shot s, Fighter f, int who)
+    {
+        var a = f.Type.Attack;
+        if (f.GuardLeft <= 0 || a.Kind != "swing" || s.Flown < TooCloseToBlock) return false;
+        if (Distance(f.X, f.Y, s.X, s.Y) > a.Range + s.Attack.Size) return false;
+        if (AngleBetween(f.GuardAngle, Math.Atan2(s.Y - f.Y, s.X - f.X)) > a.Arc * Math.PI / 360) return false;
+        s.Owner = who;
+        (s.Vx, s.Vy) = (Math.Cos(f.GuardAngle) * s.Attack.Speed, Math.Sin(f.GuardAngle) * s.Attack.Speed);
+        s.Left = s.Attack.Range;
+        s.Flown = 0;
+        Events.Add(new("deflect", s.X, s.Y, f.GuardAngle, Who: who));
+        return true;
     }
 
     void CheckDash(int i)
@@ -317,7 +432,9 @@ public sealed class Arena
             s.X += s.Vx * Dt / parts;
             s.Y += s.Vy * Dt / parts;
             s.Left -= speed * Dt / parts;
+            s.Flown += speed * Dt / parts;
 
+            if (TryDeflect(s, foe, 1 - s.Owner)) return;
             if (Distance(s.X, s.Y, foe.X, foe.Y) <= Fighter.Radius + s.Attack.Size)
             {
                 Hit(s.Owner, s.Attack, Math.Atan2(s.Vy, s.Vx));
