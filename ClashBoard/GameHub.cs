@@ -10,7 +10,7 @@ public sealed class GameHub(GameRoom room) : Hub
     public void Move(int pieceId, int x, int y) => room.Move(Context.ConnectionId, pieceId, x, y);
     public void Cast(string spell, int pieceId, int x, int y) => room.Cast(Context.ConnectionId, spell, pieceId, x, y);
     public void Vote(int side, bool firstPerson) => room.Vote(Context.ConnectionId, side, firstPerson);
-    public void Steer(int side, int dx, int dy, bool fire, double? aim, bool boost) => room.Steer(Context.ConnectionId, side, dx, dy, fire, aim, boost);
+    public void Steer(int side, int dx, int dy, bool fire, double? aim, bool boost, int powers) => room.Steer(Context.ConnectionId, side, dx, dy, fire, aim, boost, powers);
     public void NewGame() => room.NewGame(Context.ConnectionId);
 
     public override Task OnDisconnectedAsync(Exception? exception)

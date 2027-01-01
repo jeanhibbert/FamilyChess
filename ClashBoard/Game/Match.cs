@@ -126,8 +126,16 @@ public sealed partial class Match
         int health = piece.Type.Copies ? FightType(piece).Health : piece.Health;
         if (IsDay == (piece.Side == Side.Sun)) health += Roster.DayNightBonus;
         if (piece == Fight?.Defender && IsPower(piece.X, piece.Y)) health += Roster.PowerSquareBonus;
-        return health;
+        if (Fight is { } fight)
+        {
+            // Kings change battles on the squares round them: friends are braver, enemies are afraid.
+            foreach (var p in Pieces.Where(p => p != piece && Beside(p, fight.Defender.X, fight.Defender.Y)))
+                health += p.Side == piece.Side ? p.Type.Inspires : -p.Type.Dread;
+        }
+        return Math.Max(1, health);
     }
+
+    static bool Beside(Piece p, int x, int y) => Math.Max(Math.Abs(p.X - x), Math.Abs(p.Y - y)) == 1;
 
     public void FinishFight(int attackerLeft, int defenderLeft)
     {
@@ -138,6 +146,8 @@ public sealed partial class Match
         defender.Health = After(defender, defenderLeft);
         foreach (var p in new[] { attacker, defender })
             if (p.Health <= 0 && Pieces.Remove(p)) Fallen.Add(p);
+        foreach (var (winner, loser) in new[] { (attacker, defender), (defender, attacker) })
+            if (winner.Type.Feeds && winner.Health > 0 && loser.Health <= 0) winner.Health = winner.Type.Health;
 
         if (!Pieces.Contains(attacker) && attacker.Health > 0) // a summoned elemental doesn't stay
         {
@@ -158,6 +168,9 @@ public sealed partial class Match
         Message = message;
         foreach (var p in Pieces.Where(p => p.Side == Turn && IsPower(p.X, p.Y)))
             p.Health = Math.Min(p.Type.Health, p.Health + 1);
+        foreach (var healer in Pieces.Where(p => p.Side == Turn && p.Type.Mends > 0))
+            foreach (var p in Pieces.Where(p => p.Side == Turn && Beside(p, healer.X, healer.Y)))
+                p.Health = Math.Min(p.Type.Health, p.Health + healer.Type.Mends);
 
         bool sunAlive = Pieces.Any(p => p.Side == Side.Sun), nightAlive = Pieces.Any(p => p.Side == Side.Night);
         bool holdsAll = PowerSquares.All(s => At(s.X, s.Y)?.Side == Turn);

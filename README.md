@@ -31,22 +31,22 @@ To skip the vote, change `"firstPerson"` in `pieces.json` from `"vote"` to `"alw
 
 ### From above
 
-| | Move | Attack | Boost |
-|---|---|---|---|
-| Left player, or your own PC | W A S D | Space | Left Shift |
-| Right player, or your own PC | Arrow keys | Enter | Right Shift |
-| Your own PC only | | Aim with the mouse and click | |
+| | Move | Attack | Boost | Powers |
+|---|---|---|---|---|
+| Left player, or your own PC | W A S D | Space | Left Shift | F and R |
+| Right player, or your own PC | Arrow keys | Enter | Right Shift | / and M |
+| Your own PC only | | Aim with the mouse and click | | E and Q, or right-click for the first power |
 
 With the keys, attacks go the way you are walking (the little arrow). Click in the arena and the mouse takes over the aiming,
 so you can back away from someone while shooting at them. Press Space and it goes back to the keys.
 
 ### First person
 
-| | Move | Look | Attack | Boost |
-|---|---|---|---|---|
-| Your own PC | W A S D | Mouse, or the left and right arrows | Click or Space | Shift |
-| Sharing: left player | W and S, with Q and E to step sideways | A and D | Space | Left Shift |
-| Sharing: right player | Up and Down, with , and . to step sideways | Left and Right | Enter | Right Shift |
+| | Move | Look | Attack | Boost | Powers |
+|---|---|---|---|---|---|
+| Your own PC | W A S D | Mouse, or the left and right arrows | Click or Space | Shift | E and Q, or right-click for the first power |
+| Sharing: left player | W and S, with Q and E to step sideways | A and D | Space | Left Shift | F and R |
+| Sharing: right player | Up and Down, with , and . to step sideways | Left and Right | Enter | Right Shift | / and M |
 
 On your own PC, click the arena once so the mouse can look around. Esc gives the mouse back.
 Two players sharing one keyboard get half the screen each. People watching see both views side by side.
@@ -54,10 +54,14 @@ The circle in the corner is your radar: you are the white arrow, and the coloure
 
 ### Moves worth knowing
 
-- One press is one attack. The thin bar under your health shows when you can attack again.
+- Hold the attack button to keep attacking. The thin bar under your health shows when the next one is ready.
 - **Boost** is a short burst of speed for dodging. The pink bar shows when it is ready again.
 - **A light sword knocks bolts back.** Swing just as a shot arrives and it flies back the way you are facing.
   It has to be a shot from a distance: one fired from right beside you is too quick to block.
+- **Light swords clash.** A swing takes a moment to land. If both fighters swing at the same moment, the swords lock:
+  nobody is hurt and both are thrown back.
+- **Powers** belong to the kings, the queens, the Wizard and the Sorceress. Each has two, on their own buttons.
+  The little bars above your health show their names, their keys and when they are ready. They start a battle part charged.
 
 **Chaos battles.** Every battle gets a random twist:
 
@@ -77,14 +81,36 @@ Each side has 18 pieces, with strengths and powers inspired by the 1983 classic 
 
 | Sun Guard | Power | Night Legion | Power |
 |---|---|---|---|
-| 7 Knights | Light sword | 7 Goblins | Double light sword |
+| 1 Sun King | Great light sword, armour | 1 Dark King | Crimson light sword, armour |
+| 1 Sun Queen | Flies, star lance | 1 Dark Queen | Flies, soul leech that follows you and steals health |
+| 5 Knights | Light sword | 5 Goblins | Double light sword |
 | 2 Archers | Laser bow | 2 Manticores | Tail blaster: small, quick shots |
 | 2 Golems | Slow, heavy photon torpedoes | 2 Trolls | Slow, heavy photon torpedoes |
 | 2 Unicorns | Prism laser from the horn | 2 Basilisks | Laser eyes: fast and strong, but easily hurt |
 | 2 Valkyries | Fly, light disc that bounces off walls | 2 Banshees | Fly, a sonic boom all around them |
 | 1 Djinni | Flies, data vortex | 1 Shapeshifter | Flies, copies whoever it fights and is never left wounded |
 | 1 Phoenix | Flies, nova blast, and can't be hurt while it goes off | 1 Dragon | Flies, plasma breath, the strongest of all |
-| 1 Wizard | Teleports, plasma balls, spells | 1 Sorceress | Teleports, lightning, spells |
+| 1 Wizard | Teleports, plasma balls, spells | 1 Sorceress | Teleports, lightning bolts, spells |
+
+### Kings and queens
+
+They are the strongest pieces on the board. Each has two powers in a battle and one gift that works on the board.
+"Beside" means the eight squares round the piece. Click any piece on the board to see what it can do.
+
+| Piece | In a battle | On the board |
+|---|---|---|
+| Sun King | **Sword throw:** the sword flies out and comes back, cutting both ways. He can't swing until he catches it. **Royal guard:** a shell that sends shots back. | Friends who fight beside him get +2 health. |
+| Sun Queen | **Shock push:** throws the enemy and its shots away. Hitting a wall or block on the way hurts more. **Healing light:** gives her health back. | Hurt friends beside her heal 1 after each of your turns. |
+| Dark King | **Iron grip:** drags the enemy over and holds it still for a moment. **Shock push.** | Enemies who fight beside him have 2 less health. |
+| Dark Queen | **Shadow step:** she appears right behind the enemy. **Stasis:** the enemy and its shots stop dead. | She is back to full health after every battle she wins. |
+
+The kings wear armour: every hit hurts them 1 less.
+
+### Wizard and Sorceress in a battle
+
+- **Teleport** (both): jump across the arena the way you are heading. For a moment afterwards nothing can hit you.
+- **Lightning hands** (Wizard): lightning from the hands. It hits at once and slows the enemy.
+- **Sky storm** (Sorceress): six strikes from the sky round the enemy. Run from the blue circles.
 
 ### Spells
 
@@ -124,6 +150,7 @@ then tells *every* screen what happened. That's why the screens always match and
 ## Things for the boys to change
 
 1. **Tweak a piece.** Open `pieces.json`, change a number, save, press *New game*. If there's a mistake, the game tells you where.
+   Any piece can have powers, not just the royals: the notes at the top of `pieces.json` list all nine kinds.
 2. **Rename the game.** It's `"title"` in `pieces.json`.
 3. **Add your secret piece.** Copy a piece's two lines in `pieces.json`, give it a new letter and name, and change its attack.
    Then swap its letter into the `layout` in place of another piece. It shows its letter until you draw it.
@@ -131,6 +158,9 @@ then tells *every* screen what happened. That's why the screens always match and
    To change a whole army, change its `"color"` in `pieces.json`. To change a weapon, change its `"look"`.
 5. **Change the battle music.** The tunes are rows of numbers at the bottom of `wwwroot/sound.js`.
 6. **Ask Claude for something new**, such as "let the Dragon leave fire on the floor".
+
+`dotnet run --project Tests` checks the rules. Some checks expect the numbers in `pieces.json` as they are now,
+so after a change to a king, a queen or a wizard a few may need their numbers updated too.
 
 To see if a change is fair, let the robot players try it:
 

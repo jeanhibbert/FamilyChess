@@ -143,11 +143,11 @@ public sealed class GameRoom : BackgroundService
     }
 
     /// <summary>aim is where the player is pointing by hand, or null to face the way they walk.</summary>
-    public void Steer(string connectionId, int side, int dx, int dy, bool fire, double? aim, bool boost)
+    public void Steer(string connectionId, int side, int dx, int dy, bool fire, double? aim, bool boost, int powers)
     {
         lock (gate)
             if (side is 0 or 1 && arena is not null && PlayerOf(connectionId) is { } player && seats[side] == player)
-                arena.Fighters[side].SetInput(dx, dy, fire, aim, boost);
+                arena.Fighters[side].SetInput(dx, dy, fire, aim, boost, powers);
     }
 
     public void NewGame(string connectionId)
@@ -314,13 +314,15 @@ public sealed class GameRoom : BackgroundService
             // With the light walls twist the trails are real, so every screen has to draw the same ones.
             walls = a.Twist != Twist.LightWalls ? null
                 : a.Trails.Select(t => t.Select(p => new[] { R(p.X), R(p.Y), Math.Round(a.Time - p.Born, 2) }).ToArray()).ToArray(),
-            meteors = a.Meteors.Select(m => new { x = R(m.X), y = R(m.Y), left = Math.Round(m.Left, 2), r = Meteor.Radius }).ToArray(),
+            meteors = a.Meteors.Select(m => new { x = R(m.X), y = R(m.Y), left = Math.Round(m.Left, 2), m.Fuse, r = m.R, m.Owner }).ToArray(),
             suddenDeath = a.Time >= Arena.SuddenDeathAt,
             fighters = a.Fighters.Select(f => new
             {
                 letter = f.Type.Letter, f.Type.Name, attack = f.Type.Attack.Name, f.Type.Attack.Look, f.Health, f.MaxHealth, x = R(f.X), y = R(f.Y), angle = Math.Round(f.Angle, 3),
-                ready = Math.Round(1 - f.Cooldown / f.Type.Attack.Cooldown, 2), slowed = f.SlowLeft > 0, dashing = f.DashLeft > 0, shielded = f.ShieldLeft > 0,
+                ready = Math.Round(1 - f.Cooldown / f.Type.Attack.Cooldown, 2), slowed = f.SlowLeft > 0, dashing = f.DashLeft > 0, shielded = f.ShieldLeft > 0 || f.BubbleLeft > 0,
                 f.Type.Attack.Kind, boost = Math.Round(1 - f.BoostWait / Fighter.BoostEvery, 2), boosting = f.BoostLeft > 0, aimed = f.Aim is not null,
+                frozen = f.FrozenLeft > 0, ghost = f.GhostLeft > 0, f.Disarmed, f.Type.Armor,
+                powers = f.Type.Powers.Select((p, n) => new { p.Name, p.Kind, ready = Math.Round(1 - f.PowerWait[n] / p.Cooldown, 2) }).ToArray(),
             }).ToArray(),
             rocks = a.Rocks.Select(r => new[] { R(r.X), R(r.Y), r.R }).ToArray(),
             shots = a.Shots.Select(s => new { s.Id, s.Owner, x = R(s.X), y = R(s.Y), angle = Math.Round(Math.Atan2(s.Vy, s.Vx), 3), s.Attack.Size, s.Attack.Look }).ToArray(),

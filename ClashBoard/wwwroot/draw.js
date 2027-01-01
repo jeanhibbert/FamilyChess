@@ -227,6 +227,12 @@ export function drawBoard(g, state, ui, now) {
 function infoBox(g, state, p) {
   const type = pieceType(state, p.side, p.letter), style = { ground: 'on the ground', fly: 'flying', teleport: 'teleporting' }[type.style], color = hex(state.armies[p.side].color);
   const words = [`Health ${p.health} of ${type.health}`, `Moves ${type.move}, ${style}`, type.copies ? 'Copies whatever it fights' : `Weapon: ${type.attack.name}`];
+  if (type.powers.length) words.push(`Powers: ${type.powers.map(power => power.name).join(', ')}`);
+  if (type.armor) words.push(`Armour: every hit hurts ${type.armor} less`);
+  if (type.inspires) words.push(`Friends fighting beside it: +${type.inspires} health`);
+  if (type.dread) words.push(`Enemies fighting beside it: -${type.dread} health`);
+  if (type.mends) words.push(`Mends hurt friends beside it: +${type.mends} a turn`);
+  if (type.feeds) words.push('Wins a battle: back to full health');
   if (type.caster) words.push('Can cast spells');
   if (p.jailed) words.push('Imprisoned');
   g.font = `400 15px ${FONT}`;

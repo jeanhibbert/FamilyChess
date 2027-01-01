@@ -12,10 +12,29 @@
   //   dash  - the piece throws itself forward       (range, speed; jumps = leaps over rocks)
   //   wave  - a ring that spreads out all round     (range, speed)
   // shield: seconds the attacker stands still and can't be hurt while attacking
-  // look:   how the weapon is drawn. swing: saber or twinsaber. wave: nova, sonic or ice
-  //         shot: laser, prism, lance, pulse, eyebeam, torpedo, plasma, flame, lightning, ice, vortex or disc
+  // look:   how the weapon is drawn. swing: saber, twinsaber, greatsaber or redsaber. wave: nova, sonic or ice
+  //         shot: laser, prism, lance, pulse, eyebeam, torpedo, plasma, flame, lightning, ice, vortex, disc or leech
   // A swing also knocks enemy shots back, so light swords can beat blasters with good timing.
+  // Two light swords swung at the same moment clash: nobody is hurt and both fighters are thrown back.
   // cooldown: seconds before the piece can attack again
+  //
+  // powers: up to two special moves, each on its own button. Any piece can have them. Each needs a name, a kind and a cooldown.
+  //   blink  - teleport                              (range; or "behind": true to appear behind the enemy)
+  //   bolt   - lightning from the hands, hits at once (damage, range; seconds = how long the enemy is slowed)
+  //   push   - throws back the enemy and its shots    (damage, range; hitting a wall on the way hurts more)
+  //   pull   - drags the enemy over and holds it      (damage, range; seconds = how long it is held)
+  //   throw  - the light sword flies out and back     (damage, range, speed)
+  //   shield - a shell that shots bounce off          (seconds)
+  //   heal   - gives health back                      (heals)
+  //   storm  - strikes from the sky round the enemy   (damage, count)
+  //   freeze - stops the enemy and its shots          (range, seconds)
+  // armor:  every hit hurts this much less (but always at least 1)
+  //
+  // Kings and queens also change the board. "Beside" means the eight squares round them.
+  //   inspires: friends in a battle beside this piece get this much extra health
+  //   dread:    enemies in a battle beside this piece have this much less health
+  //   mends:    hurt friends beside this piece heal this much after each of your turns
+  //   feeds:    true = back to full health after winning a battle
   "title": "Clash Board",
   "turnsPerPhase": 6,
   "dayNightBonus": 2,
@@ -32,12 +51,12 @@
     "name": "Sun Guard",
     "color": "#ff9d2e",
     // One line per row of the board: back column first, then front column. "." is empty.
-    "layout": ["VA", "GK", "UK", "DK", "WK", "PK", "UK", "GK", "VA"],
+    "layout": ["VA", "GK", "UK", "QD", "WK", "SP", "UK", "GK", "VA"],
     "pieces": [
       { "letter": "K", "name": "Knight", "move": 3, "style": "ground", "health": 5, "speed": "medium",
-        "attack": { "name": "Light sword", "kind": "swing", "look": "saber", "damage": 2, "cooldown": 0.6, "range": 62, "arc": 110 } },
-      { "letter": "A", "name": "Archer", "move": 3, "style": "ground", "health": 5, "speed": "medium",
-        "attack": { "name": "Laser bow", "kind": "shot", "look": "laser", "damage": 1, "cooldown": 0.55, "range": 560, "speed": 540, "size": 5 } },
+        "attack": { "name": "Light sword", "kind": "swing", "look": "saber", "damage": 2, "cooldown": 0.5, "range": 62, "arc": 110 } },
+      { "letter": "A", "name": "Archer", "move": 3, "style": "ground", "health": 7, "speed": "medium",
+        "attack": { "name": "Laser bow", "kind": "shot", "look": "laser", "damage": 2, "cooldown": 0.85, "range": 560, "speed": 620, "size": 5 } },
       { "letter": "G", "name": "Golem", "move": 3, "style": "ground", "health": 15, "speed": "slow",
         "attack": { "name": "Photon torpedo", "kind": "shot", "look": "torpedo", "damage": 3, "cooldown": 1.6, "range": 600, "speed": 330, "size": 17 } },
       { "letter": "U", "name": "Unicorn", "move": 4, "style": "ground", "health": 9, "speed": "fast",
@@ -49,17 +68,35 @@
       { "letter": "P", "name": "Phoenix", "move": 5, "style": "fly", "health": 12, "speed": "fast",
         "attack": { "name": "Nova blast", "kind": "wave", "look": "nova", "damage": 3, "cooldown": 1.9, "range": 160, "speed": 300, "shield": 0.7 } },
       { "letter": "W", "name": "Wizard", "move": 3, "style": "teleport", "health": 10, "speed": "medium", "caster": true,
-        "attack": { "name": "Plasma ball", "kind": "shot", "look": "plasma", "damage": 3, "cooldown": 1.2, "range": 600, "speed": 460, "size": 11 } }
+        "attack": { "name": "Plasma ball", "kind": "shot", "look": "plasma", "damage": 3, "cooldown": 1.2, "range": 600, "speed": 460, "size": 11 },
+        "powers": [
+          { "name": "Teleport", "kind": "blink", "cooldown": 3.5, "range": 230 },
+          { "name": "Lightning hands", "kind": "bolt", "damage": 3, "cooldown": 6, "range": 420, "seconds": 1 }
+        ] },
+
+      // The king and queen. One of each, and worth looking after.
+      { "letter": "S", "name": "Sun King", "move": 3, "style": "ground", "health": 18, "speed": "medium", "armor": 1, "inspires": 2,
+        "attack": { "name": "Great light sword", "kind": "swing", "look": "greatsaber", "damage": 3, "cooldown": 0.6, "range": 76, "arc": 130 },
+        "powers": [
+          { "name": "Sword throw", "kind": "throw", "damage": 3, "cooldown": 5, "range": 420, "speed": 560 },
+          { "name": "Royal guard", "kind": "shield", "cooldown": 10, "seconds": 1.5 }
+        ] },
+      { "letter": "Q", "name": "Sun Queen", "move": 5, "style": "fly", "health": 15, "speed": "fast", "mends": 1,
+        "attack": { "name": "Star lance", "kind": "shot", "look": "lance", "damage": 3, "cooldown": 0.8, "range": 620, "speed": 720, "size": 7 },
+        "powers": [
+          { "name": "Shock push", "kind": "push", "damage": 2, "cooldown": 6, "range": 170 },
+          { "name": "Healing light", "kind": "heal", "heals": 6, "cooldown": 12 }
+        ] }
     ]
   },
 
   "night": {
     "name": "Night Legion",
     "color": "#22dcff",
-    "layout": ["NM", "TG", "BG", "SG", "CG", "DG", "BG", "TG", "NM"],
+    "layout": ["NM", "TG", "BG", "QS", "CG", "KD", "BG", "TG", "NM"],
     "pieces": [
       { "letter": "G", "name": "Goblin", "move": 3, "style": "ground", "health": 5, "speed": "medium",
-        "attack": { "name": "Double light sword", "kind": "swing", "look": "twinsaber", "damage": 2, "cooldown": 0.6, "range": 62, "arc": 110 } },
+        "attack": { "name": "Double light sword", "kind": "swing", "look": "twinsaber", "damage": 2, "cooldown": 0.5, "range": 62, "arc": 110 } },
       { "letter": "M", "name": "Manticore", "move": 3, "style": "ground", "health": 8, "speed": "medium",
         "attack": { "name": "Tail blaster", "kind": "shot", "look": "pulse", "damage": 1, "cooldown": 0.45, "range": 520, "speed": 480, "size": 6 } },
       { "letter": "T", "name": "Troll", "move": 3, "style": "ground", "health": 14, "speed": "slow",
@@ -70,11 +107,28 @@
         "attack": { "name": "Sonic boom", "kind": "wave", "look": "sonic", "damage": 2, "cooldown": 1.1, "range": 160, "speed": 480 } },
       { "letter": "S", "name": "Shapeshifter", "move": 5, "style": "fly", "health": 10, "speed": "medium", "copies": true,
         // Only used if it ever has to fight another shapeshifter.
-        "attack": { "name": "Light claws", "kind": "swing", "look": "saber", "damage": 2, "cooldown": 0.6, "range": 62, "arc": 110 } },
-      { "letter": "D", "name": "Dragon", "move": 4, "style": "fly", "health": 17, "speed": "medium",
-        "attack": { "name": "Plasma breath", "kind": "shot", "look": "flame", "damage": 3, "cooldown": 1.3, "range": 380, "speed": 420, "size": 15 } },
+        "attack": { "name": "Light claws", "kind": "swing", "look": "saber", "damage": 2, "cooldown": 0.5, "range": 62, "arc": 110 } },
+      { "letter": "D", "name": "Dragon", "move": 4, "style": "fly", "health": 15, "speed": "medium",
+        "attack": { "name": "Plasma breath", "kind": "shot", "look": "flame", "damage": 3, "cooldown": 1.5, "range": 380, "speed": 420, "size": 15 } },
       { "letter": "C", "name": "Sorceress", "move": 3, "style": "teleport", "health": 10, "speed": "medium", "caster": true,
-        "attack": { "name": "Lightning", "kind": "shot", "look": "lightning", "damage": 2, "cooldown": 0.8, "range": 560, "speed": 680, "size": 7 } }
+        "attack": { "name": "Lightning bolt", "kind": "shot", "look": "lightning", "damage": 2, "cooldown": 0.7, "range": 560, "speed": 680, "size": 7 },
+        "powers": [
+          { "name": "Teleport", "kind": "blink", "cooldown": 3.5, "range": 230 },
+          { "name": "Sky storm", "kind": "storm", "damage": 3, "count": 6, "cooldown": 7 }
+        ] },
+
+      { "letter": "K", "name": "Dark King", "move": 3, "style": "ground", "health": 18, "speed": "medium", "armor": 1, "dread": 2,
+        "attack": { "name": "Crimson light sword", "kind": "swing", "look": "redsaber", "damage": 3, "cooldown": 0.6, "range": 76, "arc": 130 },
+        "powers": [
+          { "name": "Iron grip", "kind": "pull", "damage": 3, "cooldown": 5, "range": 380, "seconds": 0.7 },
+          { "name": "Shock push", "kind": "push", "damage": 3, "cooldown": 7, "range": 150 }
+        ] },
+      { "letter": "Q", "name": "Dark Queen", "move": 5, "style": "fly", "health": 15, "speed": "fast", "feeds": true,
+        "attack": { "name": "Soul leech", "kind": "shot", "look": "leech", "damage": 3, "cooldown": 0.9, "range": 520, "speed": 520, "size": 8, "homing": 90, "drain": 1 },
+        "powers": [
+          { "name": "Shadow step", "kind": "blink", "behind": true, "cooldown": 6 },
+          { "name": "Stasis", "kind": "freeze", "cooldown": 12, "range": 900, "seconds": 1.3 }
+        ] }
     ]
   },
 

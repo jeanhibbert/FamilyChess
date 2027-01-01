@@ -19,7 +19,7 @@ Test("each side starts with the 18 pieces", () =>
 {
     var m = new Match(roster);
     string Count(Side s) => string.Join(",", m.Pieces.Where(p => p.Side == s).GroupBy(p => p.Type.Letter).OrderBy(g => g.Key).Select(g => g.Key + g.Count()));
-    return Count(Side.Sun) == "A2,D1,G2,K7,P1,U2,V2,W1" && Count(Side.Night) == "B2,C1,D1,G7,M2,N2,S1,T2"
+    return Count(Side.Sun) == "A2,D1,G2,K5,P1,Q1,S1,U2,V2,W1" && Count(Side.Night) == "B2,C1,D1,G5,K1,M2,N2,Q1,S1,T2"
         && m.Pieces.Select(p => (p.X, p.Y)).Distinct().Count() == 36;
 });
 Test("nobody can reach an enemy on the very first turn", () =>
@@ -222,7 +222,7 @@ Test("no leader, no spells; power squares are protected from magic", () =>
     return guarded && m.Spells().Count == 0 && !m.TryCast(Side.Sun, "shift", 0, 0, 0);
 });
 
-Test("holding the button attacks once; pressing again attacks again", () =>
+Test("holding the button keeps attacking, as fast as the weapon allows", () =>
 {
     var a = new Arena(Sun('A'), 15, Night('M'), 24);
     while (a.Countdown > 0) a.Step();
@@ -232,9 +232,9 @@ Test("holding the button attacks once; pressing again attacks again", () =>
         a.Fighters[0].SetInput(0, 0, fire);
         for (double t = 0; t < seconds; t += Arena.Dt) { a.Events.Clear(); a.Step(); shots += a.Events.Count(e => e.Kind == "shot"); }
     }
-    Run(1.5, true); bool once = shots == 1;
-    Run(0.1, false); Run(0.5, true);
-    return once && shots == 2;
+    Run(Sun('A').Attack.Cooldown * 2.5, true); bool three = shots == 3; // one straight away, then two more as it recharges
+    Run(1, false);
+    return three && shots == 3;
 });
 Test("a fight nobody joins in still ends", () =>
 {
@@ -270,7 +270,8 @@ Test("a bolt nobody swings at still hits", () =>
 {
     var a = Duel('K', 'M');
     a.Fighters[1].SetInput(-1, 0, false); a.Step();
-    a.Fighters[1].SetInput(0, 0, true);
+    a.Fighters[1].SetInput(0, 0, true); a.Step();
+    a.Fighters[1].SetInput(0, 0, false);
     Run(a, 1);
     return a.Fighters[0].Health == 14 && a.Fighters[1].Health == 24;
 });
@@ -316,6 +317,205 @@ Test("with light walls, touching the other fighter's trail burns once and throws
     return a.Events.Count(e => e.Kind == "zap") == 1 && a.Fighters[0].Health == 14 && a.Fighters[1].Health == 24 && a.Fighters[0].Y < 560;
 });
 
+Test("a light sword lands a moment after the swing starts", () =>
+{
+    var a = Duel('K', 'G');
+    a.Fighters[1].X = 350;
+    a.Fighters[0].SetInput(0, 0, true); a.Step();
+    bool notYet = a.Fighters[1].Health == 24;
+    Run(a, 0.2);
+    return notYet && a.Fighters[1].Health == 22;
+});
+Test("two light swords swung together clash: nobody is hurt and both are thrown back", () =>
+{
+    var a = Duel('K', 'G');
+    a.Fighters[1].X = 350;
+    a.Fighters[0].SetInput(0, 0, true); a.Fighters[1].SetInput(0, 0, true);
+    Run(a, 0.3);
+    return a.Events.Count(e => e.Kind == "clash") == 1 && a.Fighters[0].Health == 15 && a.Fighters[1].Health == 24 && a.Fighters[1].X - a.Fighters[0].X > 110;
+});
+Test("a sword swung too late doesn't clash: both blows land", () =>
+{
+    var a = Duel('K', 'G');
+    a.Fighters[1].X = 350;
+    a.Fighters[0].SetInput(0, 0, true); Run(a, 0.15);
+    a.Fighters[1].SetInput(0, 0, true); Run(a, 0.3);
+    return !a.Events.Any(e => e.Kind == "clash") && a.Fighters[0].Health == 13 && a.Fighters[1].Health == 22;
+});
+
+// ---- Powers ----
+// Powers start a battle partly charged. This makes one ready and presses its button.
+void Use(Arena a, int who, int power, int dx = 0)
+{
+    var f = a.Fighters[who];
+    f.PowerWait[power] = 0;
+    f.SetInput(dx, 0, false);
+    f.SetInput(dx, 0, false, powers: 1 << power);
+    a.Step();
+    f.SetInput(dx, 0, false);
+}
+double Apart(Arena a) => Math.Abs(a.Fighters[0].X - a.Fighters[1].X) + Math.Abs(a.Fighters[0].Y - a.Fighters[1].Y);
+
+Test("armour takes 1 off every hit, but a hit always hurts", () =>
+{
+    var sword = Duel('K', 'K'); // a knight's sword does 2, and the Dark King has 1 armour
+    sword.Fighters[1].X = 350;
+    sword.Fighters[0].SetInput(0, 0, true); Run(sword, 0.2);
+    var bow = Duel('A', 'K'); // the laser bow only does 1
+    bow.Fighters[0].SetInput(0, 0, true); bow.Step(); bow.Fighters[0].SetInput(0, 0, false); Run(bow, 1);
+    return sword.Fighters[1].Health == 23 && bow.Fighters[1].Health == 23;
+});
+Test("a teleport jumps the way you are going, and never out of the arena", () =>
+{
+    var a = Duel('W', 'M');
+    (a.Fighters[1].X, a.Fighters[1].Y) = (800, 300);
+    var f = a.Fighters[0];
+    Use(a, 0, 0);
+    bool jumped = Math.Abs(f.X - 530) < 1 && f.Y == 560 && a.Events.Any(e => e.Kind == "blink");
+    Use(a, 0, 0, dx: -1); Use(a, 0, 0, dx: -1); Use(a, 0, 0, dx: -1);
+    return jumped && f.X == Fighter.Radius;
+});
+Test("shots pass through a fighter that has just teleported", () =>
+{
+    var a = Duel('W', 'M');
+    a.Fighters[1].SetInput(0, 0, true); a.Step(); a.Fighters[1].SetInput(0, 0, false);
+    while (a.Shots.Count > 0 && a.Shots[0].X > 345) a.Step();
+    Use(a, 0, 0, dx: -1); // jumps away to the left; the bolt is still in the air behind it
+    (a.Fighters[0].X, a.Fighters[0].Y) = (300, 560); // put it straight back in the bolt's way
+    Run(a, 0.15);
+    return a.Fighters[0].Health == 15;
+});
+Test("a shadow step lands behind the enemy, facing it", () =>
+{
+    var a = Duel('K', 'Q');
+    Use(a, 1, 0);
+    var (knight, queen) = (a.Fighters[0], a.Fighters[1]);
+    return queen.X < knight.X && Math.Abs(queen.Y - 560) < 1 && knight.X - queen.X < 70 && Math.Abs(queen.Angle) < 0.01
+        && a.Events.Any(e => e.Kind == "blink" && e.Amount == 1);
+});
+Test("lightning from the hands hits at once, but only within reach", () =>
+{
+    var a = Duel('W', 'M');
+    Use(a, 0, 1);
+    bool hit = a.Fighters[1].Health == 21 && a.Fighters[1].SlowLeft > 0;
+    var far = Duel('W', 'M');
+    far.Fighters[1].X = 800;
+    Use(far, 0, 1);
+    return hit && far.Fighters[1].Health == 24 && far.Events.Any(e => e.Kind == "bolt" && e.Amount == 0);
+});
+Test("a shock push throws the enemy back, and hitting a wall hurts more", () =>
+{
+    var a = Duel('Q', 'M');
+    a.Fighters[1].X = 400;
+    Use(a, 0, 0); Run(a, 0.7);
+    bool thrown = a.Fighters[1].Health == 22 && a.Fighters[1].X > 580 && !a.Events.Any(e => e.Kind == "slam");
+    var wall = Duel('Q', 'M');
+    (wall.Fighters[0].X, wall.Fighters[1].X) = (700, 800);
+    Use(wall, 0, 0); Run(wall, 0.7);
+    return thrown && wall.Fighters[1].Health == 20 && wall.Events.Count(e => e.Kind == "slam") == 1;
+});
+Test("a shock push sends the enemy's shots back at it", () =>
+{
+    var a = Duel('Q', 'M');
+    a.Fighters[1].SetInput(0, 0, true); a.Step(); a.Fighters[1].SetInput(0, 0, false);
+    while (a.Shots[0].X > 420) a.Step();
+    Use(a, 0, 0); Run(a, 1);
+    return a.Fighters[0].Health == 15 && a.Fighters[1].Health == 23;
+});
+Test("the iron grip drags the enemy over and holds it for a moment", () =>
+{
+    var a = Duel('K', 'K');
+    Use(a, 1, 0);
+    a.Fighters[0].SetInput(-1, 0, false); // tries to run away
+    Run(a, 0.45);
+    bool held = Apart(a) < 60 && a.Fighters[0].FrozenLeft > 0 && a.Fighters[0].Health == 12;
+    Run(a, 0.7);
+    return held && a.Fighters[0].FrozenLeft == 0 && Apart(a) > 100;
+});
+Test("a thrown light sword cuts on the way out and on the way back, and can't be swung until it returns", () =>
+{
+    var a = Duel('S', 'M');
+    Use(a, 0, 0);
+    a.Fighters[0].SetInput(0, 0, true); // holding attack with an empty hand does nothing
+    Run(a, 0.5);
+    bool away = a.Fighters[0].Disarmed && a.Shots.Count == 1 && !a.Events.Any(e => e.Kind == "swing");
+    Run(a, 1.5);
+    return away && a.Shots.Count == 0 && a.Fighters[1].Health == 18 && a.Events.Any(e => e.Kind == "catch") && a.Events.Any(e => e.Kind == "swing");
+});
+Test("shots bounce off the royal guard", () =>
+{
+    var a = Duel('S', 'M');
+    a.Fighters[1].SetInput(0, 0, true); a.Step(); a.Fighters[1].SetInput(0, 0, false);
+    Use(a, 0, 1); Run(a, 1.2);
+    return a.Fighters[0].Health == 15 && a.Fighters[1].Health == 23;
+});
+Test("healing light gives health back, but never more than full", () =>
+{
+    var a = Duel('Q', 'M');
+    a.Fighters[0].Health = 5; Use(a, 0, 1);
+    bool healed = a.Fighters[0].Health == 11;
+    a.Fighters[0].Health = 12;
+    Use(a, 0, 1);
+    return healed && a.Fighters[0].Health == 15;
+});
+Test("a sky storm strikes the enemy and never its own caster", () =>
+{
+    var a = Duel('K', 'C');
+    a.Fighters[1].X = 340; // standing right inside her own storm
+    Use(a, 1, 1); Run(a, 2.5);
+    return a.Fighters[0].Health <= 12 && a.Fighters[1].Health == 24 && a.Meteors.Count == 0 && a.Events.Count(e => e.Kind == "strike") == 6;
+});
+Test("stasis holds the enemy still, then it can't be held again straight away", () =>
+{
+    var a = Duel('K', 'Q');
+    Use(a, 1, 1);
+    a.Fighters[0].SetInput(-1, 0, true);
+    Run(a, 1);
+    bool still = a.Fighters[0].X == 300 && !a.Events.Any(e => e.Kind == "swing");
+    Run(a, 0.6);
+    bool free = a.Fighters[0].X < 280;
+    Use(a, 1, 1);
+    return still && free && a.Fighters[0].FrozenLeft == 0;
+});
+
+// ---- Kings and queens on the board ----
+Test("friends fight harder beside the Sun King, and enemies are weaker beside the Dark King", () =>
+{
+    var m = Empty();
+    var knight = m.Add(Side.Sun, 'K', 2, 1); var goblin = m.Add(Side.Night, 'G', 3, 1); m.Add(Side.Sun, 'S', 2, 2);
+    var far = Empty();
+    var k2 = far.Add(Side.Sun, 'K', 2, 1); far.Add(Side.Night, 'G', 3, 1); far.Add(Side.Sun, 'S', 0, 8);
+    var dark = Empty();
+    var k3 = dark.Add(Side.Sun, 'K', 2, 1); var g3 = dark.Add(Side.Night, 'G', 3, 1); dark.Add(Side.Night, 'K', 4, 2);
+    foreach (var (match, piece) in new[] { (m, knight), (far, k2), (dark, k3) }) match.TryMove(Side.Sun, piece.Id, 3, 1);
+    // By day a knight has 5 + 2.
+    return m.FightHealth(knight) == 9 && m.FightHealth(goblin) == 5 && far.FightHealth(k2) == 7 && dark.FightHealth(k3) == 5 && dark.FightHealth(g3) == 5;
+});
+Test("a king's courage is for his friends, not himself", () =>
+{
+    var m = Empty();
+    var king = m.Add(Side.Sun, 'S', 2, 1); m.Add(Side.Night, 'G', 3, 1);
+    m.TryMove(Side.Sun, king.Id, 3, 1);
+    return m.FightHealth(king) == 20;
+});
+Test("the Sun Queen mends hurt friends beside her after each of her side's turns", () =>
+{
+    var m = Empty();
+    var queen = m.Add(Side.Sun, 'Q', 1, 1); var near = m.Add(Side.Sun, 'K', 2, 2); var far = m.Add(Side.Sun, 'K', 5, 5); var goblin = m.Add(Side.Night, 'G', 8, 8);
+    (queen.Health, near.Health, far.Health) = (3, 2, 2);
+    m.TryMove(Side.Sun, far.Id, 5, 6); bool one = near.Health == 3;
+    m.TryMove(Side.Night, goblin.Id, 8, 7);
+    return one && near.Health == 3 && far.Health == 2 && queen.Health == 3;
+});
+Test("the Dark Queen is back to full health after winning a battle", () =>
+{
+    var m = Empty();
+    var knight = m.Add(Side.Sun, 'K', 1, 1); m.Add(Side.Sun, 'K', 0, 8); var queen = m.Add(Side.Night, 'Q', 3, 1);
+    m.TryMove(Side.Sun, knight.Id, 2, 1);
+    m.TryMove(Side.Night, queen.Id, 2, 1); m.FinishFight(4, 0);
+    return queen.Health == 15 && (queen.X, queen.Y) == (2, 1);
+});
+
 var random = new Random(1);
 var night = roster.Night.Pieces.Where(p => !p.Copies).ToArray(); // the shapeshifter has no strength of its own to compare
 Test("every attack can hit, and fighters stay inside the arena", () =>
@@ -345,7 +545,7 @@ Test("every twist gives a battle that works and ends", () =>
         var times = new List<double>();
         for (int i = 0; i < 60; i++)
         {
-            var (s, n) = (roster.Sun.Pieces[r.Next(6)], roster.Night.Pieces[r.Next(5)]);
+            var (s, n) = (roster.Sun.Pieces[r.Next(roster.Sun.Pieces.Length)], night[r.Next(night.Length)]);
             var a = new Arena(s, s.Health * 3, n, n.Health * 3, r.NextDouble() * 6, twist);
             Play(a, new int[2]);
             if (!a.Fighters.All(Inside)) return false;
@@ -356,6 +556,20 @@ Test("every twist gives a battle that works and ends", () =>
     return true;
 });
 
+if (args.Contains("swords"))
+{
+    foreach (var foe in new[] { 'M', 'N', 'G' })
+    {
+        int swings = 0, hits = 0, clashes = 0, deflects = 0;
+        for (int round = 0; round < 100; round++)
+        {
+            var a = new Arena(Sun('K'), 15, Night(foe), Night(foe).Health * 3, random.NextDouble() * 6);
+            var think = new double[2];
+            while (!a.Over) { a.Events.Clear(); Think(a, think); a.Step(); swings += a.Events.Count(e => e.Kind == "swing" && e.Who == 0); hits += a.Events.Count(e => e.Kind == "hit" && e.Who == 1); clashes += a.Events.Count(e => e.Kind == "clash"); deflects += a.Events.Count(e => e.Kind == "deflect"); }
+        }
+        Console.WriteLine($"Knight v {Night(foe).Name}: {swings} swings, {hits} hits on the enemy, {clashes} clashes, {deflects} deflects");
+    }
+}
 if (args.Contains("balance"))
 {
     Console.WriteLine("\nSun win % / median seconds, 100 bot fights each, no bonuses");
@@ -393,6 +607,15 @@ void Play(Arena a, int[] dealt)
     var think = new double[2];
     while (!a.Over)
     {
+        a.Events.Clear();
+        Think(a, think);
+        a.Step();
+        foreach (var e in a.Events.Where(e => e.Kind == "hit" && a.Time < Arena.SuddenDeathAt)) dealt[1 - e.Who] += e.Amount;
+    }
+}
+
+void Think(Arena a, double[] think)
+{
         if (a.Countdown <= 0)
             for (int i = 0; i < 2; i++)
             {
@@ -407,11 +630,26 @@ void Play(Arena a, int[] dealt)
                 if (!ready && random.NextDouble() < 0.6)
                     angle += f.Cooldown > 0.3 && d < 260 ? Math.PI * (0.6 + random.NextDouble() * 0.8) : (random.NextDouble() - 0.5) * 2.4;
                 int mx = (int)Math.Round(Math.Cos(angle)), my = (int)Math.Round(Math.Sin(angle));
+                // Powers: used when they would do some good, though not always the moment they are ready.
+                int powers = 0;
+                for (int n = 0; n < f.Type.Powers.Length; n++)
+                {
+                    var p = f.Type.Powers[n];
+                    if (f.PowerWait[n] > 0 || random.NextDouble() < 0.5) continue;
+                    bool useful = p.Kind switch
+                    {
+                        "blink" => p.Behind ? d > 120 : d < 150 && f.Cooldown > 0.3,
+                        "bolt" or "throw" => ready && d < p.Range,
+                        "push" => d < p.Range,
+                        "pull" => d < p.Range && d > 110,
+                        "shield" => d < 110 || a.Shots.Any(s => s.Owner != i && Math.Abs(s.X - f.X) + Math.Abs(s.Y - f.Y) < 170),
+                        "heal" => f.MaxHealth - f.Health >= p.Heals,
+                        "freeze" => d < p.Range,
+                        _ => true,
+                    };
+                    if (useful) powers |= 1 << n;
+                }
                 f.SetInput(mx, my, false);
-                if (ready && random.NextDouble() < 0.75) f.SetInput(mx, my, true);
+                f.SetInput(mx, my, ready && random.NextDouble() < 0.75, powers: powers);
             }
-        a.Events.Clear();
-        a.Step();
-        foreach (var e in a.Events.Where(e => e.Kind == "hit" && a.Time < Arena.SuddenDeathAt)) dealt[1 - e.Who] += e.Amount;
-    }
 }

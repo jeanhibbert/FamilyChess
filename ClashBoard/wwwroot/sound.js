@@ -58,6 +58,23 @@ const sounds = {
   deflect: () => { tone(2600, 900, 0.12, 'square', 0.07); tone(1300, 2000, 0.16, 'sawtooth', 0.05, 0.03); noise(5000, 2000, 0.12, 0.1); },
   zap: () => { [0, 0.04, 0.08].forEach(d => noise(4000, 900, 0.07, 0.14, d)); tone(160, 60, 0.3, 'sawtooth', 0.1); },
   boom: () => { tone(1600, 60, 0.35, 'sawtooth', 0.08); tone(80, 26, 0.7, 'sine', 0.22); noise(1800, 90, 0.6, 0.2); },
+  // Two light swords meeting: a crack, a buzz and a ring.
+  clash: () => { noise(6000, 1200, 0.16, 0.22); tone(2400, 400, 0.2, 'sawtooth', 0.09); tone(180, 70, 0.4, 'sawtooth', 0.12); tone(3100, 3000, 0.35, 'sine', 0.05, 0.02); },
+  whizz: () => { noise(3800, 700, 0.18, 0.1); tone(1500, 500, 0.16, 'sine', 0.04); },
+  heart: () => { tone(70, 40, 0.12, 'sine', 0.24); tone(64, 38, 0.14, 'sine', 0.18, 0.17); },
+  slam: () => { tone(120, 30, 0.35, 'sine', 0.26); noise(900, 120, 0.3, 0.2); },
+  // Powers.
+  blink: () => { noise(400, 6000, 0.12, 0.12); tone(300, 2400, 0.12, 'sine', 0.08); tone(2400, 500, 0.2, 'triangle', 0.06, 0.1); },
+  bolt: () => { [0, 0.03, 0.06, 0.1, 0.15, 0.21].forEach(d => { noise(7000, 1200, 0.06, 0.2, d); tone(2400 * Math.random() + 300, 90, 0.06, 'square', 0.06, d); }); tone(110, 40, 0.5, 'sawtooth', 0.12); },
+  push: () => { tone(220, 36, 0.5, 'sine', 0.26); noise(300, 2600, 0.14, 0.16); noise(2600, 200, 0.4, 0.14, 0.1); },
+  pull: () => { noise(2400, 300, 0.4, 0.15); tone(90, 260, 0.4, 'sawtooth', 0.1); tone(95, 270, 0.4, 'square', 0.04); },
+  throw: () => [0, 0.09, 0.18, 0.27].forEach(d => { noise(900, 3000, 0.08, 0.1, d); tone(240, 420, 0.08, 'sawtooth', 0.05, d); }),
+  catch: () => { tone(900, 300, 0.08, 'square', 0.07); tone(140, 100, 0.2, 'sawtooth', 0.08, 0.04); },
+  bubble: () => { tone(300, 900, 0.25, 'sine', 0.12); tone(450, 1350, 0.25, 'triangle', 0.06); noise(1000, 4000, 0.25, 0.06); },
+  heal: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f * 1.01, 0.22, 'sine', 0.1, i * 0.07)),
+  storm: () => { tone(70, 50, 0.9, 'sawtooth', 0.1); noise(200, 900, 0.9, 0.12); },
+  strike: () => { [0, 0.04, 0.09].forEach(d => noise(7000, 800, 0.08, 0.22, d)); tone(100, 30, 0.6, 'sine', 0.24); noise(1500, 100, 0.5, 0.16, 0.05); },
+  freeze: () => { tone(2000, 3600, 0.3, 'sine', 0.07); tone(2500, 4500, 0.3, 'triangle', 0.05, 0.05); noise(5000, 9000, 0.35, 0.08); },
   win: () => [392, 494, 587, 784, 988].forEach((f, i) => { tone(f, f * 1.001, 0.3, 'triangle', 0.13, i * 0.12); tone(f / 2, f / 2, 0.3, 'sawtooth', 0.03, i * 0.12); }),
   // Each kind of weapon can have its own sound. The names are the "look" words in pieces.json.
   laser: () => { tone(2400, 260, 0.17, 'sawtooth', 0.06); tone(1200, 130, 0.17, 'square', 0.03); },
@@ -72,15 +89,50 @@ const sounds = {
   vortex: () => { noise(500, 2400, 0.35, 0.13); tone(300, 760, 0.3, 'sine', 0.07); },
   disc: () => { tone(700, 1400, 0.25, 'sine', 0.08); tone(705, 1410, 0.25, 'triangle', 0.05); noise(2500, 5000, 0.2, 0.05); },
   sonic: () => { tone(1100, 180, 0.4, 'sine', 0.1); tone(1160, 190, 0.4, 'sine', 0.1); noise(3000, 300, 0.4, 0.09); },
+  leech: () => { tone(500, 180, 0.3, 'sawtooth', 0.06); tone(510, 190, 0.3, 'sine', 0.08); noise(1500, 500, 0.25, 0.06); },
 };
+
+// The hum of a light sword that is switched on. It runs all the time, turned right down when no sword is out.
+let humming = null;
+/** level: 0 is silent, 1 is a sword held ready. swing: above 0 lifts the pitch for a moment, as the blade moves. */
+export function hum(level, swing = 0) {
+  if (audio?.state !== 'running') return;
+  if (!humming) {
+    if (level <= 0) return;
+    const low = audio.createOscillator(), high = audio.createOscillator(), wobble = audio.createOscillator(), depth = audio.createGain();
+    const filter = audio.createBiquadFilter(), gain = audio.createGain();
+    low.type = 'sawtooth'; low.frequency.value = 46;
+    high.type = 'square'; high.frequency.value = 93;
+    wobble.frequency.value = 27; depth.gain.value = 3; // the flutter that makes it sound alive
+    wobble.connect(depth); depth.connect(low.frequency); depth.connect(high.frequency);
+    filter.type = 'lowpass'; filter.frequency.value = 520;
+    gain.gain.value = 0;
+    low.connect(filter); high.connect(filter); filter.connect(gain).connect(audio.destination);
+    for (const osc of [low, high, wobble]) osc.start();
+    humming = { low, high, filter, gain };
+  }
+  const t = audio.currentTime, lift = 1 + 0.45 * swing;
+  humming.gain.gain.setTargetAtTime(on ? 0.05 * level * (1 + swing) : 0, t, 0.06);
+  humming.low.frequency.setTargetAtTime(46 * lift, t, 0.05);
+  humming.high.frequency.setTargetAtTime(93 * lift, t, 0.05);
+  humming.filter.frequency.setTargetAtTime(520 + 900 * swing, t, 0.05);
+}
 export function play(name) { sounds[name]?.(); }
 /** The sound for something that happened in a battle. A weapon uses its own sound if it has one. */
-export function playEvent(event, look) { play((event.kind === 'shot' || event.kind === 'wave') && sounds[look] ? look : event.kind); }
+export function playEvent(event, look) {
+  // A power that found nothing to grab or freeze makes a small dud noise instead.
+  if ((event.kind === 'pull' || event.kind === 'freeze') && !event.amount) return play('bounce');
+  play((event.kind === 'shot' || event.kind === 'wave') && sounds[look] ? look : event.kind);
+}
 
 // ---- Battle music ----
 // Our own tunes, 16 steps each, written as notes of a scale. "." is a rest. Change them and listen!
 const TUNES = {
   battle: { beat: 112, bass: '0000000033335544', lead: '5.7.9.7.5.7.a.9.', drum: 'x...o...x.x.o...' },
+  // For kings, queens and wizards: slower and heavier, like a march.
+  duel: { beat: 124, bass: '0.0.0.003.3.5.54', lead: '7...9.7.5...4.5.', drum: 'x..xo...x..xo.o.', low: true },
+  // When somebody is nearly beaten.
+  frantic: { beat: 86, bass: '0000333300005544', lead: '7.9.b.9.7.9.a.b.', drum: 'x.o.x.o.x.o.xxo.' },
 };
 const SCALE = [0, 2, 3, 5, 7, 8, 11, 12, 14, 15, 17, 19];
 const note = (root, step) => root * 2 ** (SCALE[parseInt(step, 16)] / 12);
@@ -96,6 +148,7 @@ export function music(name) {
   timer = setInterval(() => {
     const i = step++ % 16, lift = step % 64 > 32 ? 1.1892 : 1; // moves up a key half-way through
     if (tune.bass[i] !== '.') tone(note(73 * lift, tune.bass[i]), note(72 * lift, tune.bass[i]), 0.14, 'sawtooth', 0.045);
+    if (tune.low && tune.bass[i] !== '.') tone(note(36.5 * lift, tune.bass[i]), note(36 * lift, tune.bass[i]), 0.3, 'triangle', 0.09);
     if (tune.lead[i] !== '.') tone(note(220 * lift, tune.lead[i]), note(220 * lift, tune.lead[i]) * 1.002, 0.12, 'square', 0.022);
     if (tune.drum[i] === 'x') tone(130, 40, 0.09, 'sine', 0.16);
     if (tune.drum[i] === 'o') tone(900, 120, 0.06, 'sawtooth', 0.035);

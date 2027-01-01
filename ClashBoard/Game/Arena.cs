@@ -20,16 +20,32 @@ public sealed class Fighter
     public double BoostWait { get; set; }
     /// <summary>A light sword is still sweeping: bolts that touch it are sent back.</summary>
     public double GuardLeft { get; set; }
+    /// <summary>A swing takes a moment to land. Until this runs out it can still be met by the other fighter's sword.</summary>
+    public double SwingLeft { get; set; }
+    /// <summary>A shell of light: nothing gets through, shots bounce off, and the fighter can still move.</summary>
+    public double BubbleLeft { get; set; }
+    /// <summary>Held still: can't move, attack or use powers.</summary>
+    public double FrozenLeft { get; set; }
+    /// <summary>Just teleported: for a moment everything passes straight through.</summary>
+    public double GhostLeft { get; set; }
+    /// <summary>Seconds until each power can be used again.</summary>
+    public double[] PowerWait { get; } = new double[2];
+    /// <summary>The light sword has been thrown and isn't back yet.</summary>
+    public bool Disarmed { get; internal set; }
     /// <summary>Where the player is aiming by hand (mouse or first person). Null means "face the way I walk".</summary>
     public double? Aim { get; private set; }
-    internal double DashX, DashY, PushX, PushY, GlideX, GlideY, BoostX, BoostY, GuardAngle, WallSafe;
+    internal double DashX, DashY, PushX, PushY, GlideX, GlideY, BoostX, BoostY, GuardAngle, WallSafe, FreezeSafe, SlamLeft;
 
-    int moveX, moveY;
+    int moveX, moveY, powersHeld;
     bool fireHeld, boostHeld;
     double pressLeft, boostPress;
+    readonly double[] powerPress = new double[2];
 
-    /// <summary>One attack per press. A press slightly too early is remembered briefly so the controls feel fair.</summary>
-    public void SetInput(int dx, int dy, bool fire, double? aim = null, bool boost = false)
+    /// <summary>
+    /// Holding the attack button keeps attacking. A press slightly too early is remembered briefly so the controls feel fair.
+    /// powers is one bit for each power button: 1 for the first, 2 for the second. A power needs a fresh press every time.
+    /// </summary>
+    public void SetInput(int dx, int dy, bool fire, double? aim = null, bool boost = false, int powers = 0)
     {
         moveX = Math.Sign(dx);
         moveY = Math.Sign(dy);
@@ -37,6 +53,9 @@ public sealed class Fighter
         fireHeld = fire;
         if (boost && !boostHeld) boostPress = 0.2;
         boostHeld = boost;
+        for (int n = 0; n < 2; n++)
+            if ((powers >> n & 1) == 1 && (powersHeld >> n & 1) == 0) powerPress[n] = 0.25;
+        powersHeld = powers & 3;
         Aim = aim is { } a && double.IsFinite(a) ? Math.IEEERemainder(a, 2 * Math.PI) : null;
     }
 
@@ -49,17 +68,28 @@ public sealed class Fighter
         return (-y * cos - x * sin, -y * sin + x * cos);
     }
 
+    internal bool CanAct => FrozenLeft <= 0 && DashLeft <= 0;
+    /// <summary>Nothing can hurt the fighter right now.</summary>
+    internal bool Safe => ShieldLeft > 0 || BubbleLeft > 0 || GhostLeft > 0;
+
     internal bool TakePress()
     {
-        bool ready = pressLeft > 0 && Cooldown <= 0 && DashLeft <= 0;
+        bool ready = (pressLeft > 0 || fireHeld) && Cooldown <= 0 && CanAct && !Disarmed;
         if (ready) pressLeft = 0;
         return ready;
     }
 
     internal bool TakeBoost()
     {
-        bool ready = boostPress > 0 && BoostWait <= 0 && DashLeft <= 0 && ShieldLeft <= 0;
+        bool ready = boostPress > 0 && BoostWait <= 0 && CanAct && ShieldLeft <= 0;
         if (ready) boostPress = 0;
+        return ready;
+    }
+
+    internal bool TakePower(int n)
+    {
+        bool ready = n < Type.Powers.Length && powerPress[n] > 0 && PowerWait[n] <= 0 && CanAct;
+        if (ready) powerPress[n] = 0;
         return ready;
     }
 
@@ -71,8 +101,18 @@ public sealed class Fighter
         BoostWait = Math.Max(0, BoostWait - dt);
         GuardLeft = Math.Max(0, GuardLeft - dt);
         WallSafe = Math.Max(0, WallSafe - dt);
+        BubbleLeft = Math.Max(0, BubbleLeft - dt);
+        FrozenLeft = Math.Max(0, FrozenLeft - dt);
+        GhostLeft = Math.Max(0, GhostLeft - dt);
+        FreezeSafe = Math.Max(0, FreezeSafe - dt);
+        SlamLeft = Math.Max(0, SlamLeft - dt);
         pressLeft = Math.Max(0, pressLeft - dt);
         boostPress = Math.Max(0, boostPress - dt);
+        for (int n = 0; n < 2; n++)
+        {
+            PowerWait[n] = Math.Max(0, PowerWait[n] - dt);
+            powerPress[n] = Math.Max(0, powerPress[n] - dt);
+        }
         PushX *= Arena.PushFade;
         PushY *= Arena.PushFade;
     }
@@ -87,6 +127,8 @@ public sealed class Shot
     /// <summary>How far it has gone since it was fired or knocked back.</summary>
     public double Flown;
     public int Bounces;
+    /// <summary>A thrown light sword: it cuts through whatever it meets, then flies back to its owner's hand.</summary>
+    public bool Returns, Back, Struck;
 }
 
 public sealed class Wave
@@ -99,7 +141,8 @@ public sealed class Wave
     public bool Reached;
 }
 
-public sealed record ArenaEvent(string Kind, double X, double Y, double Angle = 0, double Range = 0, double Arc = 0, int Who = 0, int Amount = 0);
+/// <summary>Something for the browsers to show or play. ToX and ToY are the far end, for things that go from one place to another.</summary>
+public sealed record ArenaEvent(string Kind, double X, double Y, double Angle = 0, double Range = 0, double Arc = 0, int Who = 0, int Amount = 0, double ToX = 0, double ToY = 0);
 
 /// <summary>A random extra rule that makes one battle go wild.</summary>
 public enum Twist { None, Turbo, Meteors, Ice, Triple, Bouncy, WildRocks, LightWalls }
@@ -109,7 +152,10 @@ public sealed class Meteor
     public const double Radius = 62;
     public required double X { get; init; }
     public required double Y { get; init; }
-    public double Left = 1.1;
+    public double Left = 1.1, Fuse = 1.1, R = Radius;
+    public int Damage = 2;
+    /// <summary>Who called it down. They are safe from it. -1 means it falls on everyone.</summary>
+    public int Owner = -1;
 }
 
 /// <summary>
@@ -126,9 +172,17 @@ public sealed class Arena
     const double AimHelp = 28 * Math.PI / 180, HandAimHelp = 5 * Math.PI / 180;
     // A bolt fired from right beside you is too quick to block: it has to have flown this far first.
     const double GuardSeconds = 0.22, TooCloseToBlock = 90;
+    // A sword lands a moment after the swing starts. Two swords swung inside that moment clash, and both fighters are thrown back.
+    public const double SwingDelay = 0.12;
+    const double ClashRest = 0.3, ClashThrow = 55;
+    // Powers.
+    const double BubbleRadius = 34, GhostSeconds = 0.3, BehindGap = 2 * Fighter.Radius + 22, PushThrow = 210, SlamSeconds = 0.5, FreezeRest = 2.5;
+    const int SlamDamage = 2;
     /// <summary>Things that fade a bit every step are written "per 1/30 second", so they feel the same at any step size.</summary>
     static double PerStep(double per30th) => 1 - Math.Pow(1 - per30th, Dt * 30);
     internal static readonly double PushFade = 1 - PerStep(0.2);
+    /// <summary>How far a shove carries a fighter for each unit of speed it starts with.</summary>
+    static readonly double Carry = Dt * PushFade / (1 - PushFade);
     static readonly double Grip = PerStep(0.55), IceGrip = PerStep(0.07);
 
     public Fighter[] Fighters { get; }
@@ -161,6 +215,9 @@ public sealed class Arena
             new() { Type = sun, Health = sunHealth, MaxHealth = sunHealth, X = 110, Y = Height / 2, Angle = 0 },
             new() { Type = night, Health = nightHealth, MaxHealth = nightHealth, X = Width - 110, Y = Height / 2, Angle = Math.PI },
         ];
+        // Powers start partly charged, so a battle opens with ordinary weapons.
+        foreach (var f in Fighters)
+            for (int n = 0; n < f.Type.Powers.Length; n++) f.PowerWait[n] = f.Type.Powers[n].Cooldown * 0.4;
         MoveRocks();
     }
 
@@ -172,13 +229,19 @@ public sealed class Arena
         MoveRocks();
 
         foreach (var f in Fighters) f.Tick(Dt);
+        for (int i = 0; i < 2; i++) Fighters[i].Disarmed = Shots.Any(s => s.Returns && s.Owner == i);
         for (int i = 0; i < 2; i++) MoveFighter(i);
         KeepApart();
         for (int i = 0; i < 2; i++) if (Fighters[i].TakePress()) StartAttack(i);
+        for (int i = 0; i < 2; i++)
+            for (int n = 0; n < 2; n++) if (Fighters[i].TakePower(n)) UsePower(i, n);
+        LandSwings();
         for (int i = 0; i < 2; i++) CheckDash(i);
-        foreach (var s in Shots.ToArray()) MoveShot(s);
+        // A frozen fighter's shots hang in the air with it.
+        foreach (var s in Shots.ToArray()) if (Fighters[s.Owner].FrozenLeft <= 0) MoveShot(s);
         foreach (var w in Waves.ToArray()) MoveWave(w);
-        if (Twist == Twist.Meteors) DropMeteors();
+        if (Twist == Twist.Meteors) AimMeteors();
+        LandMeteors();
         if (Twist == Twist.LightWalls) GrowWalls();
 
         // After a minute the arena itself hurts both fighters, so nobody can hide forever.
@@ -198,25 +261,29 @@ public sealed class Arena
         return twists[random.Next(twists.Count)];
     }
 
-    void DropMeteors()
+    void AimMeteors()
     {
-        if ((nextMeteor -= Dt) <= 0)
+        if ((nextMeteor -= Dt) > 0) return;
+        nextMeteor = 0.55;
+        var near = Fighters[random.Next(2)]; // close enough to a fighter to keep them running
+        Meteors.Add(new()
         {
-            nextMeteor = 0.55;
-            var near = Fighters[random.Next(2)]; // close enough to a fighter to keep them running
-            Meteors.Add(new()
-            {
-                X = Math.Clamp(near.X + (random.NextDouble() - 0.5) * 260, 40, Width - 40),
-                Y = Math.Clamp(near.Y + (random.NextDouble() - 0.5) * 260, 40, Height - 40),
-            });
-        }
+            X = Math.Clamp(near.X + (random.NextDouble() - 0.5) * 260, 40, Width - 40),
+            Y = Math.Clamp(near.Y + (random.NextDouble() - 0.5) * 260, 40, Height - 40),
+        });
+    }
+
+    /// <summary>Strikes from the sky: the orbital strike twist, and storms called down by a power.</summary>
+    void LandMeteors()
+    {
         foreach (var m in Meteors.ToArray())
         {
             if ((m.Left -= Dt) > 0) continue;
             Meteors.Remove(m);
-            Events.Add(new("boom", m.X, m.Y, Range: Meteor.Radius));
+            Events.Add(new(m.Owner < 0 ? "boom" : "strike", m.X, m.Y, Range: m.R, Who: Math.Max(0, m.Owner)));
             for (int i = 0; i < 2; i++)
-                if (Fighters[i].ShieldLeft <= 0 && Distance(m.X, m.Y, Fighters[i].X, Fighters[i].Y) < Meteor.Radius) Hurt(i, 2);
+                if (i != m.Owner && !Fighters[i].Safe && Distance(m.X, m.Y, Fighters[i].X, Fighters[i].Y) < m.R)
+                    Hurt(i, m.Owner < 0 ? m.Damage : Math.Max(1, m.Damage - Fighters[i].Type.Armor));
         }
     }
 
@@ -270,7 +337,8 @@ public sealed class Arena
     {
         var f = Fighters[i];
         double vx = f.PushX, vy = f.PushY;
-        if (f.DashLeft > 0)
+        if (f.FrozenLeft > 0) (f.GlideX, f.GlideY, f.BoostLeft) = (0, 0, 0); // held still, though a shove still moves it
+        else if (f.DashLeft > 0)
         {
             f.DashLeft -= Dt;
             vx += f.DashX;
@@ -310,10 +378,29 @@ public sealed class Arena
         f.X += vx * Dt;
         f.Y += vy * Dt;
 
-        bool leaping = f.DashLeft > 0 && f.Type.Attack.Jumps;
+        bool leaping = f.DashLeft > 0 && f.Type.Attack.Jumps, stopped = false;
         if (!leaping)
             foreach (var (rx, ry, r) in Rocks)
-                if (PushOut(f, rx, ry, r + Fighter.Radius)) f.DashLeft = 0;
+                if (PushOut(f, rx, ry, r + Fighter.Radius)) { f.DashLeft = 0; stopped = true; }
+        var (wasX, wasY) = (f.X, f.Y);
+        KeepInside(f);
+        stopped |= f.X != wasX || f.Y != wasY;
+        // Thrown hard into a wall or a pillar: that hurts too.
+        if (stopped && f.SlamLeft > 0)
+        {
+            f.SlamLeft = 0;
+            (f.PushX, f.PushY) = (0, 0);
+            Events.Add(new("slam", f.X, f.Y, Who: i));
+            Hurt(i, Math.Max(1, SlamDamage - f.Type.Armor));
+        }
+    }
+
+    /// <summary>Puts a fighter that has just jumped somewhere on a spot it is allowed to stand.</summary>
+    void Settle(Fighter f)
+    {
+        KeepInside(f);
+        for (int n = 0; n < 3; n++)
+            foreach (var (rx, ry, r) in Rocks) PushOut(f, rx, ry, r + Fighter.Radius);
         KeepInside(f);
     }
 
@@ -360,9 +447,7 @@ public sealed class Arena
         {
             case "swing":
                 Events.Add(new("swing", f.X, f.Y, f.Angle, a.Range + 4, a.Arc * Math.PI / 180, i));
-                double gap = Distance(f.X, f.Y, foe.X, foe.Y) - 2 * Fighter.Radius;
-                if (gap <= a.Range - Fighter.Radius + 4 && AngleBetween(f.Angle, toFoe) <= a.Arc * Math.PI / 360 && CanSee(f.X, f.Y, foe))
-                    Hit(i, a, f.Angle);
+                f.SwingLeft = SwingDelay; // LandSwings finishes it
                 // The blade keeps sweeping for a moment. Any bolt it meets goes back the way the fighter is facing.
                 f.GuardLeft = GuardSeconds;
                 f.GuardAngle = f.Angle;
@@ -390,19 +475,185 @@ public sealed class Arena
         }
     }
 
-    /// <summary>Returns true if the fighter's sweeping light sword caught the shot and sent it back.</summary>
+    /// <summary>Would a sword swung by f along this angle reach the other fighter?</summary>
+    bool Reaches(Fighter f, Fighter foe, Attack a, double angle)
+    {
+        // A little further than the blade looks, because the enemy has had a moment to step back.
+        double gap = Distance(f.X, f.Y, foe.X, foe.Y) - 2 * Fighter.Radius;
+        return gap <= a.Range - Fighter.Radius + 14 && AngleBetween(angle, Math.Atan2(foe.Y - f.Y, foe.X - f.X)) <= a.Arc * Math.PI / 360 && CanSee(f.X, f.Y, foe);
+    }
+
+    /// <summary>Swings that began a moment ago arrive. If the other fighter's sword is sweeping back at the same time, the blades meet instead.</summary>
+    void LandSwings()
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            var (f, foe) = (Fighters[i], Fighters[1 - i]);
+            if (f.SwingLeft <= 0 || (f.SwingLeft -= Dt) > 0) continue;
+            f.SwingLeft = 0;
+            var (mine, theirs) = (f.Type.Attack, foe.Type.Attack);
+            if (!Reaches(f, foe, mine, f.GuardAngle)) continue;
+            if (theirs.Kind == "swing" && foe.GuardLeft > 0 && Reaches(foe, f, theirs, foe.GuardAngle)) Clash();
+            else Hit(i, mine, f.GuardAngle);
+        }
+    }
+
+    void Clash()
+    {
+        var (a, b) = (Fighters[0], Fighters[1]);
+        double angle = Math.Atan2(b.Y - a.Y, b.X - a.X), speed = ClashThrow / Carry;
+        a.SwingLeft = b.SwingLeft = 0; // neither blade gets through
+        a.Cooldown = b.Cooldown = ClashRest; // and both can go again quickly
+        a.PushX -= Math.Cos(angle) * speed; a.PushY -= Math.Sin(angle) * speed;
+        b.PushX += Math.Cos(angle) * speed; b.PushY += Math.Sin(angle) * speed;
+        Events.Add(new("clash", (a.X + b.X) / 2, (a.Y + b.Y) / 2, angle));
+    }
+
+    /// <summary>Returns true if the fighter's sweeping light sword or shell of light caught the shot and sent it back.</summary>
     bool TryDeflect(Shot s, Fighter f, int who)
     {
+        if (s.Returns) return false; // a thrown sword can't be knocked away
+        double far = Distance(f.X, f.Y, s.X, s.Y), away = Math.Atan2(s.Y - f.Y, s.X - f.X);
+        if (f.BubbleLeft > 0 && far <= BubbleRadius + s.Attack.Size) { TurnShot(s, who, away); return true; }
         var a = f.Type.Attack;
         if (f.GuardLeft <= 0 || a.Kind != "swing" || s.Flown < TooCloseToBlock) return false;
-        if (Distance(f.X, f.Y, s.X, s.Y) > a.Range + s.Attack.Size) return false;
-        if (AngleBetween(f.GuardAngle, Math.Atan2(s.Y - f.Y, s.X - f.X)) > a.Arc * Math.PI / 360) return false;
+        if (far > a.Range + s.Attack.Size || AngleBetween(f.GuardAngle, away) > a.Arc * Math.PI / 360) return false;
+        TurnShot(s, who, f.GuardAngle);
+        return true;
+    }
+
+    /// <summary>The shot changes sides and flies off along the angle, as good as new.</summary>
+    void TurnShot(Shot s, int who, double angle)
+    {
         s.Owner = who;
-        (s.Vx, s.Vy) = (Math.Cos(f.GuardAngle) * s.Attack.Speed, Math.Sin(f.GuardAngle) * s.Attack.Speed);
+        (s.Vx, s.Vy) = (Math.Cos(angle) * s.Attack.Speed, Math.Sin(angle) * s.Attack.Speed);
         s.Left = s.Attack.Range;
         s.Flown = 0;
-        Events.Add(new("deflect", s.X, s.Y, f.GuardAngle, Who: who));
+        Events.Add(new("deflect", s.X, s.Y, angle, Who: who));
+    }
+
+    // ---- Powers ----
+
+    void UsePower(int i, int n)
+    {
+        var (f, foe) = (Fighters[i], Fighters[1 - i]);
+        var p = f.Type.Powers[n];
+        f.PowerWait[n] = Twist == Twist.Turbo ? p.Cooldown / 2 : p.Cooldown;
+        double toFoe = Math.Atan2(foe.Y - f.Y, foe.X - f.X), far = Distance(f.X, f.Y, foe.X, foe.Y);
+        bool near = far <= p.Range + Fighter.Radius;
+
+        switch (p.Kind)
+        {
+            case "blink": // vanish and appear somewhere else
+                var (fromX, fromY) = (f.X, f.Y);
+                if (p.Behind)
+                {
+                    (f.X, f.Y) = (foe.X - Math.Cos(foe.Angle) * BehindGap, foe.Y - Math.Sin(foe.Angle) * BehindGap);
+                    Settle(f);
+                    f.Angle = Math.Atan2(foe.Y - f.Y, foe.X - f.X);
+                }
+                else
+                {
+                    var (dx, dy) = f.Direction(FirstPerson);
+                    if (dx == 0 && dy == 0) (dx, dy) = (Math.Cos(f.Angle), Math.Sin(f.Angle));
+                    (f.X, f.Y) = (f.X + dx * p.Range, f.Y + dy * p.Range);
+                    Settle(f);
+                }
+                f.GhostLeft = GhostSeconds;
+                (f.PushX, f.PushY) = (0, 0);
+                // Amount 1 tells a first-person browser to turn and face the way the fighter now faces.
+                Events.Add(new("blink", fromX, fromY, f.Angle, Who: i, Amount: p.Behind ? 1 : 0, ToX: f.X, ToY: f.Y));
+                break;
+
+            case "bolt": // lightning from the hands: it arrives at once, so it can't be dodged, only hidden from
+                bool struck = near && AngleBetween(f.Angle, toFoe) <= (f.Aim is null ? 2 * AimHelp : 3 * HandAimHelp) && CanSee(f.X, f.Y, foe);
+                var (endX, endY) = struck ? (foe.X, foe.Y) : EndOfRay(f.X, f.Y, f.Angle, p.Range);
+                Events.Add(new("bolt", f.X, f.Y, struck ? toFoe : f.Angle, Who: i, Amount: struck ? 1 : 0, ToX: endX, ToY: endY));
+                if (struck && Strike(i, p.Damage, toFoe, 240)) foe.SlowLeft = Math.Max(foe.SlowLeft, p.Seconds);
+                break;
+
+            case "push": // a blast that throws back the enemy and every shot near by
+                Events.Add(new("push", f.X, f.Y, Range: p.Range, Who: i));
+                foreach (var s in Shots.Where(s => s.Owner != i && !s.Returns && Distance(f.X, f.Y, s.X, s.Y) <= p.Range))
+                    TurnShot(s, i, Math.Atan2(s.Y - f.Y, s.X - f.X));
+                if (near && CanSee(f.X, f.Y, foe) && Strike(i, p.Damage, toFoe, PushThrow / Carry)) foe.SlamLeft = SlamSeconds;
+                break;
+
+            case "pull": // drags the enemy over and holds it for a moment
+                bool caught = near && !foe.Safe && CanSee(f.X, f.Y, foe);
+                Events.Add(new("pull", f.X, f.Y, toFoe, Who: i, Amount: caught ? 1 : 0, ToX: foe.X, ToY: foe.Y));
+                if (!caught) break;
+                Strike(i, p.Damage, toFoe, 0);
+                double drag = Math.Max(0, far - 2 * Fighter.Radius - 12) / Carry;
+                (foe.PushX, foe.PushY) = (-Math.Cos(toFoe) * drag, -Math.Sin(toFoe) * drag);
+                Freeze(foe, p.Seconds);
+                break;
+
+            case "throw": // the light sword spins out and comes back
+                double aim = AngleBetween(f.Angle, toFoe) < (f.Aim is null ? AimHelp : HandAimHelp) ? toFoe : f.Angle;
+                Events.Add(new("throw", f.X, f.Y, aim, Who: i));
+                Shots.Add(new()
+                {
+                    Id = ++nextShotId, Owner = i, Returns = true, X = f.X, Y = f.Y, Left = p.Range,
+                    Vx = Math.Cos(aim) * p.Speed, Vy = Math.Sin(aim) * p.Speed,
+                    Attack = new() { Name = p.Name, Kind = "shot", Damage = p.Damage, Cooldown = p.Cooldown, Range = p.Range, Speed = p.Speed, Size = 14, Look = "blade" },
+                });
+                f.Disarmed = true;
+                break;
+
+            case "shield":
+                f.BubbleLeft = p.Seconds;
+                Events.Add(new("bubble", f.X, f.Y, Who: i));
+                break;
+
+            case "heal":
+                int gain = Math.Min(p.Heals, f.MaxHealth - f.Health);
+                f.Health += gain;
+                Events.Add(new("heal", f.X, f.Y, Who: i, Amount: gain));
+                break;
+
+            case "storm": // the first strike is aimed at the enemy; the rest fall where it might run to
+                for (int k = 0; k < p.Count; k++)
+                {
+                    double wide = k == 0 ? 0 : 150, lead = 0.3 * k, fuse = 0.75 + k * 0.22;
+                    Meteors.Add(new()
+                    {
+                        X = Math.Clamp(foe.X + foe.GlideX * lead + (random.NextDouble() - 0.5) * wide, 30, Width - 30),
+                        Y = Math.Clamp(foe.Y + foe.GlideY * lead + (random.NextDouble() - 0.5) * wide, 30, Height - 30),
+                        Left = fuse, Fuse = fuse, R = 48, Damage = p.Damage, Owner = i,
+                    });
+                }
+                Events.Add(new("storm", foe.X, foe.Y, Who: i));
+                break;
+
+            case "freeze": // stops the enemy, and its shots, where they are
+                bool held = near && !foe.Safe && Freeze(foe, p.Seconds);
+                Events.Add(new("freeze", foe.X, foe.Y, Who: i, Amount: held ? 1 : 0));
+                break;
+        }
+    }
+
+    /// <summary>A fighter that has just been let go can't be held again straight away.</summary>
+    static bool Freeze(Fighter f, double seconds)
+    {
+        if (f.FreezeSafe > 0) return false;
+        f.FrozenLeft = seconds;
+        f.FreezeSafe = seconds + FreezeRest;
+        (f.DashLeft, f.BoostLeft, f.SwingLeft) = (0, 0, 0);
         return true;
+    }
+
+    /// <summary>Where something flying straight would stop: at its range, a wall or a pillar.</summary>
+    (double X, double Y) EndOfRay(double x, double y, double angle, double range)
+    {
+        double cos = Math.Cos(angle), sin = Math.Sin(angle);
+        for (double gone = 0; gone < range; gone += 6)
+        {
+            double nx = x + cos * 6, ny = y + sin * 6;
+            if (nx < 0 || nx > Width || ny < 0 || ny > Height || Rocks.Any(r => Distance(nx, ny, r.X, r.Y) < r.R)) break;
+            (x, y) = (nx, ny);
+        }
+        return (x, y);
     }
 
     void CheckDash(int i)
@@ -415,6 +666,7 @@ public sealed class Arena
 
     void MoveShot(Shot s)
     {
+        if (s.Returns) { MoveBlade(s); return; }
         var foe = Fighters[1 - s.Owner];
         double speed = s.Attack.Speed;
         if (s.Attack.Homing > 0)
@@ -435,7 +687,7 @@ public sealed class Arena
             s.Flown += speed * Dt / parts;
 
             if (TryDeflect(s, foe, 1 - s.Owner)) return;
-            if (Distance(s.X, s.Y, foe.X, foe.Y) <= Fighter.Radius + s.Attack.Size)
+            if (foe.GhostLeft <= 0 && Distance(s.X, s.Y, foe.X, foe.Y) <= Fighter.Radius + s.Attack.Size)
             {
                 Hit(s.Owner, s.Attack, Math.Atan2(s.Vy, s.Vx));
                 Shots.Remove(s);
@@ -446,6 +698,42 @@ public sealed class Arena
                 Events.Add(new("fizzle", s.X, s.Y));
                 Shots.Remove(s);
                 return;
+            }
+        }
+    }
+
+    /// <summary>A thrown light sword flies out, turns at the end of its reach (or at a wall) and homes back to the hand. It can cut once each way.</summary>
+    void MoveBlade(Shot s)
+    {
+        var (owner, foe) = (Fighters[s.Owner], Fighters[1 - s.Owner]);
+        double speed = s.Attack.Speed;
+        int parts = (int)Math.Ceiling(speed * Dt / 8);
+        for (int n = 0; n < parts; n++)
+        {
+            if (s.Back)
+            {
+                double dx = owner.X - s.X, dy = owner.Y - s.Y, d = Math.Sqrt(dx * dx + dy * dy);
+                if (d <= Fighter.Radius + 8)
+                {
+                    Shots.Remove(s);
+                    Events.Add(new("catch", owner.X, owner.Y, Who: s.Owner));
+                    return;
+                }
+                (s.Vx, s.Vy) = (dx / d * speed, dy / d * speed); // pillars don't stop it on the way home
+            }
+            s.X += s.Vx * Dt / parts;
+            s.Y += s.Vy * Dt / parts;
+            if (!s.Back)
+            {
+                s.Left -= speed * Dt / parts;
+                bool blocked = s.X < 0 || s.X > Width || s.Y < 0 || s.Y > Height || Rocks.Any(r => Distance(s.X, s.Y, r.X, r.Y) < r.R);
+                if (blocked) Events.Add(new("bounce", s.X, s.Y));
+                if (blocked || s.Left <= 0) (s.Back, s.Struck) = (true, false);
+            }
+            if (!s.Struck && foe.GhostLeft <= 0 && Distance(s.X, s.Y, foe.X, foe.Y) <= Fighter.Radius + s.Attack.Size)
+            {
+                s.Struck = true;
+                Hit(s.Owner, s.Attack, Math.Atan2(s.Vy, s.Vx));
             }
         }
     }
@@ -485,12 +773,20 @@ public sealed class Arena
     void Hit(int attacker, Attack a, double angle, double knock = 160)
     {
         var (f, foe) = (Fighters[attacker], Fighters[1 - attacker]);
-        if (foe.ShieldLeft > 0) { Events.Add(new("bounce", foe.X, foe.Y)); return; }
-        Hurt(1 - attacker, a.Damage);
-        foe.PushX += Math.Cos(angle) * knock;
-        foe.PushY += Math.Sin(angle) * knock;
+        if (!Strike(attacker, a.Damage, angle, knock)) return;
         foe.SlowLeft = Math.Max(foe.SlowLeft, a.Slow);
         if (a.Drain > 0 && f.Health > 0) f.Health = Math.Min(f.MaxHealth, f.Health + a.Drain);
+    }
+
+    /// <summary>Hurts the other fighter and shoves it along the angle. Returns false if it was protected. Armour takes the edge off, but never all of it.</summary>
+    bool Strike(int attacker, int damage, double angle, double knock)
+    {
+        var foe = Fighters[1 - attacker];
+        if (foe.Safe) { Events.Add(new("bounce", foe.X, foe.Y)); return false; }
+        if (damage > 0) Hurt(1 - attacker, Math.Max(1, damage - foe.Type.Armor));
+        foe.PushX += Math.Cos(angle) * knock;
+        foe.PushY += Math.Sin(angle) * knock;
+        return true;
     }
 
     void Hurt(int who, int amount)

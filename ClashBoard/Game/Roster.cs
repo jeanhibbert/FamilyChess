@@ -84,6 +84,16 @@ public sealed record Army
             Roster.Check(a.Speed is >= 50 and <= 2000, $"{p.Name}: attack speed must be 50 to 2000.");
             Roster.Check(a.Size is > 0 and <= 60 && a.Bounces >= 0 && a.Slow >= 0 && a.Homing >= 0 && a.Drain >= 0 && a.Shield >= 0,
                 $"{p.Name}: attack size must be 1 to 60 and extras can't be negative.");
+            Roster.Check(p.Armor is >= 0 and <= 3 && p.Inspires >= 0 && p.Dread >= 0 && p.Mends >= 0, $"{p.Name}: armor must be 0 to 3 and inspires, dread and mends can't be negative.");
+            Roster.Check(p.Powers.Length <= 2, $"{p.Name}: a piece can have two powers at most.");
+            foreach (var power in p.Powers)
+            {
+                Roster.Check(Power.Kinds.Contains(power.Kind), $"{p.Name}: unknown power kind '{power.Kind}'. Use one of: {string.Join(", ", Power.Kinds)}.");
+                Roster.Check(power.Cooldown >= 1 && power.Damage >= 0 && power.Heals >= 0 && power.Range is > 0 and <= 2000,
+                    $"{p.Name}: {power.Name} needs a cooldown of 1 or more, and a range of 1 to 2000.");
+                Roster.Check(power.Seconds is > 0 and <= 5 && power.Count is >= 1 and <= 12 && power.Speed is >= 50 and <= 2000,
+                    $"{p.Name}: {power.Name} needs seconds from 0 to 5, count from 1 to 12 and speed from 50 to 2000.");
+            }
         }
     }
 }
@@ -103,6 +113,42 @@ public sealed record PieceType
     public bool Copies { get; init; }
     public bool Caster { get; init; }
     public required Attack Attack { get; init; }
+    /// <summary>Special moves for battles, each on its own button. Two at most.</summary>
+    public Power[] Powers { get; init; } = [];
+    /// <summary>Every hit hurts this much less, though never less than 1.</summary>
+    public int Armor { get; init; }
+
+    // What makes a king or queen special on the board. "Beside" means the eight squares round the piece.
+    /// <summary>Friends fighting on a square beside this piece get this much extra health.</summary>
+    public int Inspires { get; init; }
+    /// <summary>Enemies fighting on a square beside this piece have this much less health.</summary>
+    public int Dread { get; init; }
+    /// <summary>Hurt friends beside this piece heal this much at the end of each of their side's turns.</summary>
+    public int Mends { get; init; }
+    /// <summary>Back to full health after winning a battle.</summary>
+    public bool Feeds { get; init; }
+}
+
+/// <summary>A special move. What the numbers mean depends on the kind; pieces.json explains each one.</summary>
+public sealed record Power
+{
+    public static readonly string[] Kinds = ["blink", "bolt", "push", "pull", "throw", "shield", "heal", "storm", "freeze"];
+
+    public required string Name { get; init; }
+    public required string Kind { get; init; }
+    /// <summary>Seconds before it can be used again.</summary>
+    public required double Cooldown { get; init; }
+    public int Damage { get; init; }
+    public double Range { get; init; } = 200;
+    /// <summary>How long a shield, a freeze, a grip or a shock lasts.</summary>
+    public double Seconds { get; init; } = 1;
+    /// <summary>How fast a thrown sword flies.</summary>
+    public double Speed { get; init; } = 520;
+    /// <summary>How many strikes a storm has.</summary>
+    public int Count { get; init; } = 4;
+    public int Heals { get; init; }
+    /// <summary>A blink that lands behind the enemy instead of going the way you walk.</summary>
+    public bool Behind { get; init; }
 }
 
 public sealed record Attack
